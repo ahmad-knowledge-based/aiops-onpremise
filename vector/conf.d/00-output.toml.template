@@ -1,0 +1,36 @@
+# ──────────────────────────────────────────────────────────────────────
+# Vector sink — ships ALL normalized events to the central VictoriaLogs.
+#
+# `inputs = ["normalize_*"]` auto-picks up every transform from every
+# stack template (pm2, nginx, php-fpm, go-systemd, python, ...) without
+# editing this file when a new template is added.
+#
+# install.sh substitutes __VICTORIALOGS_URL__ at install time.
+# ──────────────────────────────────────────────────────────────────────
+
+[sinks.victorialogs]
+type = "http"
+inputs = ["normalize_*"]
+uri = "__VICTORIALOGS_URL__/insert/jsonline?_stream_fields=source_type,app_name,domain,host&_msg_field=_msg&_time_field=_time"
+method = "post"
+encoding.codec = "json"
+framing.method = "newline_delimited"
+compression = "gzip"
+
+[sinks.victorialogs.request]
+timeout_secs = 30
+retry_attempts = 3
+retry_initial_backoff_secs = 1
+
+[sinks.victorialogs.batch]
+max_events = 1000
+timeout_secs = 5
+
+[sinks.victorialogs.buffer]
+# Disk buffer keeps logs intact during brief VictoriaLogs outages.
+# Vector reserves a few bytes for internal headers, so the effective
+# floor is slightly above 256 MB. We round up to 512 MB to stay well
+# clear of that floor (and any future header growth).
+type = "disk"
+max_size = 536870912    # 512 MB
+when_full = "block"

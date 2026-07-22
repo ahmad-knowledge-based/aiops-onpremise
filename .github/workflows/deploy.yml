@@ -1,0 +1,154 @@
+# ──────────────────────────────────────────────────────────────────────────
+# Auto-deploy the AIOps central stack to the observability host via SSH.
+#
+# Trigger: push to main (deny-listed paths like docs, edge-only scripts,
+#          and the Dokploy compose variant are skipped — everything else
+#          triggers a deploy), or manual via Actions tab.
+#
+# What it does on the server:
+#   1. git fetch + reset --hard origin/main   (pull latest committed state)
+#   2. docker compose pull --ignore-buildable (refresh REGISTRY images:
+#                                              victorialogs, victoriametrics,
+#                                              node-exporter)
+#   3. docker compose build --pull            (rebuild ALL custom images:
+#                                              streamlit, grafana, vmalert,
+#                                              vmagent, alertmanager — base
+#                                              layers refreshed too)
+#   4. docker compose up -d --remove-orphans  (rolling update; Compose v2
+#                                              recreates only services whose
+#                                              image ID changed → near-zero
+#                                              downtime)
+#   5. docker image prune -f                  (drop dangling images)
+#   6. docker compose images + ps             (verify which images now run)
+#
+# Required GitHub Secrets (Settings → Secrets and variables → Actions → Secrets):
+#   DEPLOY_HOST      e.g. obs01.example.com or 10.0.0.5
+#   DEPLOY_USER      e.g. deploy   (NOT root — see notes at the bottom)
+#   DEPLOY_SSH_KEY   private key contents (PEM). The matching public key
+#                    must be in DEPLOY_USER@DEPLOY_HOST:~/.ssh/authorized_keys
+#   DEPLOY_SSH_PORT  optional, defaults to 22
+#
+# Required GitHub Variables (Settings → Secrets and variables → Actions → Variables):
+#   DEPLOY_PATH      e.g. /opt/aiops   (where the repo is cloned on the server)
+#                    NOTE: this is a VARIABLE, not a secret — it's a path,
+#                    not a credential. The script reads `vars.DEPLOY_PATH`.
+# ──────────────────────────────────────────────────────────────────────────
+
+name: Deploy AIOps Central Stack
+
+on:
+  push:
+    branches: [main]
+    # Denylist: anything NOT listed here triggers a deploy. Safer-by-default
+    # — when you add a new directory (e.g. another service), it's covered
+    # automatically; you only have to remember to add things you DON'T want
+    # to deploy on (docs, edge-only scripts, alternative deployment files).
+    paths-ignore:
+      # Docs & project meta — never affect runtime
+      - "**.md"
+      - "LICENSE"
+      # Ignore-files — already in effect at next image build, no redeploy needed
+      - ".gitignore"
+      - ".claudeignore"
+      - ".dockerignore"
+      - ".env.example"
+      - "troubleshoot/**"
+      - "mcp/**"
+      - "vector/install.sh"
+      - "docker-compose.dokploy.yml"
+      - "victoriaLogs/data/.gitkeep"
+      - "victoriaMetrics/data/.gitkeep"
+      - "node-exporter/**"
+      - "rustfs-probe/**"
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "Reason for manual redeploy (optional)"
+        required: false
+        type: string
+
+# Don't run two deploys at once — let the first finish before queueing another.
+concurrency:
+  group: deploy-aiops-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Pull + rebuild on observability host
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      # Optional: shows up in the GitHub UI deployment history.
+      # url: https://aiops.your-client.com
+    timeout-minutes: 15
+
+    steps:
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_SSH_PORT || 22 }}
+          script_stop: true # bail on first failed line
+          command_timeout: 10m
+          script: |
+            set -euo pipefail
+
+            echo "════════════════════════════════════════════════"
+            echo "AIOps deploy — commit ${{ github.sha }}"
+            echo "Triggered by: ${{ github.actor }} (${{ github.event_name }})"
+            echo "════════════════════════════════════════════════"
+
+            # DEPLOY_PATH is a repository VARIABLE (Settings → Variables),
+            # not a secret — it's a filesystem path, not a credential.
+            DEPLOY_PATH="${{ vars.DEPLOY_PATH }}"
+            if [ -z "$DEPLOY_PATH" ]; then
+              echo "ERROR: DEPLOY_PATH variable is not set (Settings → Secrets and variables → Actions → Variables). Aborting." >&2
+              exit 1
+            fi
+            cd "$DEPLOY_PATH"
+
+            echo
+            echo "── [1/6] Fetching latest from origin/main"
+            git fetch --all --prune
+            git reset --hard origin/main
+            git log -1 --pretty='format:%h %s (%an, %ar)%n'
+
+            echo
+            echo "── [2/6] Refreshing registry images (VictoriaLogs, VictoriaMetrics, node-exporter)"
+            # --ignore-buildable skips services that are built locally (they
+            # carry pull_policy: build); only registry-hosted images pull.
+            docker compose pull --ignore-buildable
+
+            echo
+            echo "── [3/6] Rebuilding ALL custom images"
+            # Builds every service with a build: section — streamlit, grafana,
+            # vmalert, vmagent, alertmanager. The OLD workflow built only
+            # streamlit, so changes to dashboards / alert rules / alertmanager
+            # config / scrape config never reached production. This rebuilds
+            # everything that changed. --pull also refreshes base layers.
+            docker compose build --pull
+
+            echo
+            echo "── [4/6] Rolling update"
+            # Compose v2 recreates only the services whose image ID changed,
+            # so unchanged services (VictoriaLogs/Metrics) keep serving.
+            # If you ever suspect a container kept stale code, escalate to
+            # `docker compose up -d --force-recreate --remove-orphans`.
+            docker compose up -d --remove-orphans
+
+            echo
+            echo "── [5/6] Pruning dangling images"
+            docker image prune -f
+
+            echo
+            echo "── [6/6] Post-deploy verification"
+            # `images` lists each service's image ID + created time — eyeball
+            # that the ones you changed were just (re)built (recent CREATED).
+            docker compose images
+            sleep 5
+            docker compose ps --format 'table {{.Name}}\t{{.Status}}\t{{.Health}}'
+
+            echo
+            echo "✓ Deploy complete"

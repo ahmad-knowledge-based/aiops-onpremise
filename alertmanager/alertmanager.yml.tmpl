@@ -1,0 +1,84 @@
+# ══════════════════════════════════════════════════════════════════════════
+# Alertmanager config TEMPLATE — rendered at container start by entrypoint.sh.
+#
+# Placeholders below are substituted with env-var values (see .env.example /
+# Dokploy Environment tab). Alertmanager itself does NOT expand env vars in
+# YAML, so the rendering happens BEFORE alertmanager reads the file.
+#
+# Templated values:
+#   ${SMTP_SMARTHOST}              — SMTP relay (host:port)
+#   ${SMTP_FROM}                   — `From:` address on outgoing alert mail
+#   ${SMTP_AUTH_USERNAME}          — SMTP auth user (often same as SMTP_FROM)
+#   ${ALERT_EMAIL_TO}              — recipient(s) for warning alerts
+#   ${ALERT_EMAIL_TO_CRITICAL}     — recipient(s) for critical alerts (CSV ok)
+#   ${TELEGRAM_CHAT_ID}            — Telegram chat for warning alerts
+#   ${TELEGRAM_CHAT_ID_CRITICAL}   — Telegram chat for critical alerts
+#
+# Secret files (NOT templated, mounted/written separately):
+#   /etc/alertmanager/secrets/telegram_token   ← TELEGRAM_BOT_TOKEN
+#   /etc/alertmanager/secrets/smtp_password    ← SMTP_PASSWORD
+# ══════════════════════════════════════════════════════════════════════════
+
+global:
+  resolve_timeout: 5m
+
+  smtp_smarthost: '${SMTP_SMARTHOST}'
+  smtp_from: '${SMTP_FROM}'
+  smtp_auth_username: '${SMTP_AUTH_USERNAME}'
+  smtp_auth_password_file: '/etc/alertmanager/secrets/smtp_password'
+  smtp_require_tls: true
+
+route:
+  receiver: 'team-aiops'
+  group_by: ['alertname', 'host']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # Critical → both channels, faster repeat cadence
+    - matchers:
+        - severity = "critical"
+      receiver: 'team-aiops-critical'
+      group_wait: 10s
+      repeat_interval: 1h
+
+receivers:
+  - name: 'team-aiops'
+    #email_configs:
+    #  - to: '${ALERT_EMAIL_TO}'
+    #    send_resolved: true
+    telegram_configs:
+      - bot_token_file: '/etc/alertmanager/secrets/telegram_token'
+        chat_id: ${TELEGRAM_CHAT_ID}
+        parse_mode: 'HTML'
+        send_resolved: true
+        message: |
+          <b>[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .GroupLabels.alertname }}</b>
+          {{ range .Alerts -}}
+          • <i>{{ .Annotations.summary }}</i>
+          {{ .Annotations.description }}
+          {{ end }}
+
+  - name: 'team-aiops-critical'
+    #email_configs:
+    #  - to: '${ALERT_EMAIL_TO_CRITICAL}'
+    #    send_resolved: true
+    telegram_configs:
+      - bot_token_file: '/etc/alertmanager/secrets/telegram_token'
+        chat_id: ${TELEGRAM_CHAT_ID_CRITICAL}
+        parse_mode: 'HTML'
+        send_resolved: true
+        message: |
+          {{ if eq .Status "firing" }}🚨 <b>CRITICAL — {{ .GroupLabels.alertname }}</b>{{ else }}✅ <b>[RESOLVED] {{ .GroupLabels.alertname }}</b>{{ end }}
+          {{ range .Alerts -}}
+          • <i>{{ .Annotations.summary }}</i>
+          {{ .Annotations.description }}
+          {{ end }}
+
+# Silence warnings when a critical alert with the same labels is firing.
+inhibit_rules:
+  - source_matchers:
+      - severity = "critical"
+    target_matchers:
+      - severity = "warning"
+    equal: ['alertname', 'host']

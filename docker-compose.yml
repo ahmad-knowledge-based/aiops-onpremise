@@ -1,0 +1,361 @@
+# ══════════════════════════════════════════════════════════════════════════
+# AIOps On-Premise — CENTRAL Deployment
+#
+# This Compose file runs on the central observability host. It orchestrates:
+#   victorialogs    — log storage (LogsQL)
+#   victoriametrics — metrics storage (PromQL/MetricsQL)
+#   node-exporter   — host metrics for the central host itself
+#   vmagent         — scrape agent that pulls /metrics and writes to VM
+#   streamlit       — ChatOps UI + LangChain agent
+#   grafana         — dashboards over VictoriaLogs and VictoriaMetrics
+#   vmalert         — evaluates LogsQL alert rules (rules/logs/)
+#   vmalert-metrics — evaluates PromQL alert rules (rules/metrics/)
+#   alertmanager    — routes alerts to email + Telegram
+#
+# It does NOT include Vector. Vector runs on every log-producing host as a
+# systemd binary service — see vector/install.sh.
+#
+# Design goals (see CLAUDE.md → Deployment Strategy):
+#   1. Resource Efficiency — strict mem/cpu limits per container
+#   2. Scalability & HA    — uses the `deploy:` key, Swarm-compatible
+#   3. Effortless Upgrades — `docker compose pull && docker compose up -d`
+#                            performs a graceful rolling update
+#
+# Security:
+#   - VictoriaLogs has NO built-in auth. Default published address is
+#     127.0.0.1:9428. For multi-host deployments, change this to bind to
+#     a PRIVATE network interface (e.g. 10.0.0.5:9428:9428) or front it
+#     with a reverse proxy that enforces auth + TLS.
+#   - Streamlit is published on 127.0.0.1:8501. Use a reverse proxy if
+#     operators need remote access.
+# ══════════════════════════════════════════════════════════════════════════
+
+name: aiops-onpremise
+
+services:
+  # ── Log storage ────────────────────────────────────────────────────────
+  victorialogs:
+    image: victoriametrics/victoria-logs:v1.51.0
+    container_name: aiops-victorialogs
+    restart: unless-stopped
+    ports:
+      # ⚠️  DEFAULT IS LOOPBACK. For a fleet, set VICTORIALOGS_BIND_ADDR
+      #     to a PRIVATE interface IP in .env. NEVER bind to 0.0.0.0.
+      - "${VICTORIALOGS_BIND_ADDR:-127.0.0.1}:${VICTORIALOGS_HOST_PORT:-9428}:9428"
+    volumes:
+      - ./victoriaLogs/data:/victoria-logs-data
+    command:
+      - "--storageDataPath=/victoria-logs-data"
+      - "--retentionPeriod=30d"
+      - "--httpListenAddr=:9428"
+      - "--loggerFormat=json"
+    # NOTE: VictoriaLogs uses a scratch-based image (no shell, no wget, no
+    # curl) so we can't define an in-container healthcheck. The agent must
+    # handle transient connection failures on its own.
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+        reservations:
+          memory: 256M
+    networks:
+      - aiops_net
+
+  # ── ChatOps UI + Agent ─────────────────────────────────────────────────
+  streamlit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: aiops-streamlit:latest
+    pull_policy: build   # local-only image — never on a registry
+    container_name: aiops-streamlit
+    restart: unless-stopped
+    depends_on:
+      victorialogs:
+        condition: service_started
+    ports:
+      - "${STREAMLIT_BIND_ADDR:-127.0.0.1}:${STREAMLIT_HOST_PORT:-8501}:8501"
+    # Lets the agent reach services running on the HOST outside compose —
+    # e.g. an independently-deployed 9router at
+    # http://host.docker.internal:20128/v1 (LLM_PROVIDER=9router).
+    # host.docker.internal doesn't resolve on Linux without this.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    env_file:
+      - .env
+    environment:
+      # Inside the Compose network, reach VictoriaLogs by service name.
+      VICTORIALOGS_URL: http://victorialogs:9428
+      # Path inside the container where stack.yaml is mounted.
+      STACK_INVENTORY_PATH: /app/stack.yaml
+    volumes:
+      # Local dev: bind-mount the inventory over the baked-in copy so edits
+      # take effect on `docker compose restart streamlit` without rebuild.
+      # On Dokploy this file is baked into the image at build time and the
+      # mount is unnecessary (see docker-compose.dokploy.yml).
+      - ./stack.yaml:/app/stack.yaml:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+        reservations:
+          memory: 128M
+    networks:
+      - aiops_net
+
+  # ── Dashboards ─────────────────────────────────────────────────────────
+  # Built (not pulled) so the ACME white-label assets in grafana/branding/
+  # bake into the image — same as Dokploy. The Grafana version is pinned in
+  # grafana/Dockerfile's FROM (grafana-oss:13.0.2). Provisioning + dashboards
+  # stay bind-mounted below for hot-reload during local iteration.
+  grafana:
+    build:
+      context: ./grafana
+      dockerfile: Dockerfile
+    image: aiops-grafana:latest
+    pull_policy: build
+    container_name: aiops-grafana
+    restart: unless-stopped
+    depends_on:
+      victorialogs:
+        condition: service_started
+    ports:
+      # Host port defaults to 3100 (Grafana inside listens on 3000).
+      - "${GRAFANA_BIND_ADDR:-127.0.0.1}:${GRAFANA_HOST_PORT:-3100}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_INSTALL_PLUGINS: victoriametrics-logs-datasource
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      # Replace the stock "Welcome to Grafana" home page with our branded
+      # welcome dashboard (grafana/dashboards/welcome.json).
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/welcome.json
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+          cpus: "0.5"
+        reservations:
+          memory: 128M
+    networks:
+      - aiops_net
+
+  # ── Metrics storage (Prometheus-compatible) ────────────────────────────
+  victoriametrics:
+    image: victoriametrics/victoria-metrics:v1.146.0
+    container_name: aiops-victoriametrics
+    restart: unless-stopped
+    ports:
+      - "${VICTORIAMETRICS_BIND_ADDR:-127.0.0.1}:${VICTORIAMETRICS_HOST_PORT:-8428}:8428"
+    volumes:
+      - ./victoriaMetrics/data:/victoria-metrics-data
+    command:
+      - "--storageDataPath=/victoria-metrics-data"
+      - "--retentionPeriod=30d"
+      - "--httpListenAddr=:8428"
+      - "--loggerFormat=json"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+        reservations:
+          memory: 128M
+    networks:
+      - aiops_net
+
+  # ── Host metrics exporter (central host's own /proc + /sys) ────────────
+  # Reads host kernel state via bind mounts. The container has no business
+  # writing anywhere; mounts are :ro.
+  node-exporter:
+    image: prom/node-exporter:v1.11.1
+    container_name: aiops-node-exporter
+    restart: unless-stopped
+    pid: host                              # see host-level processes
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--path.rootfs=/rootfs"
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc|rootfs/var/lib/docker/containers|rootfs/var/lib/docker/overlay2|rootfs/run/docker/netns|rootfs/var/lib/docker/aufs)($$|/)"
+      - "--collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs)$$"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    # Only published if you want to scrape from outside the compose net.
+    # Default: not published — vmagent reaches it by service name.
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+          cpus: "0.1"
+    networks:
+      - aiops_net
+
+  # ── Scrape agent (Prometheus-format pull → VictoriaMetrics push) ───────
+  vmagent:
+    build:
+      context: ./vmagent
+      dockerfile: Dockerfile
+    image: aiops-vmagent:latest
+    pull_policy: build
+    container_name: aiops-vmagent
+    restart: unless-stopped
+    depends_on:
+      victoriametrics:
+        condition: service_started
+      node-exporter:
+        condition: service_started
+    ports:
+      - "${VMAGENT_BIND_ADDR:-127.0.0.1}:${VMAGENT_HOST_PORT:-8429}:8429"
+    volumes:
+      # Bind-mounted in native dev so prometheus.yml edits don't require
+      # an image rebuild — `docker compose restart vmagent` reloads it.
+      - ./vmagent/prometheus.yml:/etc/vmagent/prometheus.yml:ro
+    command:
+      - "-promscrape.config=/etc/vmagent/prometheus.yml"
+      - "-remoteWrite.url=http://victoriametrics:8428/api/v1/write"
+      - "-httpListenAddr=:8429"
+      - "-promscrape.configCheckInterval=60s"
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
+        reservations:
+          memory: 32M
+    networks:
+      - aiops_net
+
+  # ── Alert rule evaluator (LOGS — queries VictoriaLogs) ─────────────────
+  vmalert:
+    image: victoriametrics/vmalert:v1.146.0
+    container_name: aiops-vmalert
+    restart: unless-stopped
+    depends_on:
+      victorialogs:
+        condition: service_started
+      alertmanager:
+        condition: service_started
+    ports:
+      - "${VMALERT_BIND_ADDR:-127.0.0.1}:${VMALERT_HOST_PORT:-8880}:8880"
+    volumes:
+      - ./vmalert/rules:/etc/vmalert/rules:ro
+    command:
+      - "-rule=/etc/vmalert/rules/logs/*.yml"
+      - "-datasource.url=http://victorialogs:9428"
+      - "-notifier.url=http://alertmanager:9093"
+      - "-evaluationInterval=30s"
+      - "-httpListenAddr=:8880"
+      # Hot-reload rule files when they change on disk (bind-mounted on the
+      # native deploy — git updates them in place, but vmalert only reads
+      # rules at startup/SIGHUP otherwise; new alert rules would silently
+      # not load until a container restart).
+      - "-configCheckInterval=60s"
+      - "-external.label=cluster=aiops-onpremise"
+      # NOTE: vmalert auto-appends /api/v1/write — give it the BASE URL.
+      # (vmagent uses the same flag name but wants the FULL path. Yes.)
+      - "-remoteWrite.url=http://victoriametrics:8428"
+      # ↑ persists alert state as VM time-series so Grafana can graph
+      # firing-history without alerts being lost on vmalert restart.
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
+        reservations:
+          memory: 32M
+    networks:
+      - aiops_net
+
+  # ── Alert rule evaluator (METRICS — queries VictoriaMetrics) ───────────
+  # Second vmalert instance. vmalert is single-datasource per process —
+  # one instance for VictoriaLogs (vlogs rules), one for VictoriaMetrics
+  # (prometheus rules). Both push to the same Alertmanager so the user
+  # sees a unified alert stream.
+  vmalert-metrics:
+    image: victoriametrics/vmalert:v1.146.0
+    container_name: aiops-vmalert-metrics
+    restart: unless-stopped
+    depends_on:
+      victoriametrics:
+        condition: service_started
+      alertmanager:
+        condition: service_started
+    ports:
+      - "${VMALERT_METRICS_BIND_ADDR:-127.0.0.1}:${VMALERT_METRICS_HOST_PORT:-8881}:8881"
+    volumes:
+      - ./vmalert/rules:/etc/vmalert/rules:ro
+    command:
+      - "-rule=/etc/vmalert/rules/metrics/*.yml"
+      - "-datasource.url=http://victoriametrics:8428"
+      - "-notifier.url=http://alertmanager:9093"
+      - "-evaluationInterval=30s"
+      - "-httpListenAddr=:8881"
+      - "-configCheckInterval=60s"   # hot-reload rules (see vmalert above)
+      - "-external.label=cluster=aiops-onpremise"
+      - "-remoteWrite.url=http://victoriametrics:8428"   # base URL only (see vmalert above)
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
+        reservations:
+          memory: 32M
+    networks:
+      - aiops_net
+
+  # ── Alert routing (email + Telegram) ───────────────────────────────────
+  # Built from a custom image (alertmanager/Dockerfile) so the entrypoint
+  # shim can render alertmanager.yml.tmpl using env vars and materialize
+  # secret files from TELEGRAM_BOT_TOKEN / SMTP_PASSWORD. Native dev edits
+  # the .tmpl on disk; the bind-mount keeps it hot-reloadable on
+  # `docker compose restart alertmanager`.
+  alertmanager:
+    build:
+      context: ./alertmanager
+      dockerfile: Dockerfile
+    image: aiops-alertmanager:latest
+    container_name: aiops-alertmanager
+    restart: unless-stopped
+    ports:
+      - "${ALERTMANAGER_BIND_ADDR:-127.0.0.1}:${ALERTMANAGER_HOST_PORT:-9093}:9093"
+    env_file:
+      - .env
+    volumes:
+      # Bind-mount the template so YAML structural edits don't require
+      # rebuild. The entrypoint renders it at start with env values from
+      # .env (env_file above).
+      - ./alertmanager/alertmanager.yml.tmpl:/etc/alertmanager/alertmanager.yml.tmpl:ro
+      - alertmanager_data:/alertmanager
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
+        reservations:
+          memory: 32M
+    networks:
+      - aiops_net
+
+networks:
+  aiops_net:
+    driver: bridge
+    name: aiops_net
+
+volumes:
+  grafana_data:
+  alertmanager_data:

@@ -1,0 +1,102 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 0,
+  "schemaVersion": 39,
+  "tags": ["aiops", "home"],
+  "timezone": "browser",
+  "title": "ACME — AIOps Observability",
+  "uid": "aiops-welcome",
+  "weekStart": "",
+  "refresh": "1m",
+  "time": {"from": "now-1h", "to": "now"},
+  "timepicker": {},
+
+  "panels": [
+    {
+      "type": "text",
+      "title": "",
+      "transparent": true,
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 0},
+      "options": {
+        "mode": "markdown",
+        "content": "# 🛰️ ACME — AIOps Observability\n\nReal-time **logs & metrics** for your on-premise infrastructure. Read-only by design — investigate, never execute.\n\n### Dashboards\n| | Dashboard | What it shows |\n|---|---|---|\n| 📊 | **[AIOps Overview](/d/aiops-overview)** | Fleet-wide error & log-volume pulse |\n| 🔎 | **[Host Investigator](/d/aiops-host-investigator)** | Per-host log drill-down + free-text search |\n| 🖥️ | **[Host Metrics](/d/aiops-host-metrics)** | CPU / memory / disk per host |\n| ⚙️ | **[PM2 Processes](/d/aiops-pm2-processes)** | Node.js process health, restarts, uptime |\n| 🪣 | **[RustFS S3 Probe](/d/aiops-rustfs-probe)** | S3 storage upload/download/list health & latency |\n\n_Alerts route to email + Telegram. Questions → ops@example.com_"
+      }
+    },
+
+    {
+      "type": "stat",
+      "title": "Errors (last 1h)",
+      "datasource": {"type": "victoriametrics-logs-datasource", "uid": "victorialogs"},
+      "gridPos": {"h": 5, "w": 6, "x": 0, "y": 8},
+      "targets": [
+        {"refId": "A", "queryType": "stats", "expr": "_time:1h log_level:ERROR | stats count() as errors"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background"},
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {"mode": "absolute", "steps": [
+            {"color": "green", "value": null},
+            {"color": "orange", "value": 50},
+            {"color": "red", "value": 200}
+          ]}
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Log volume (last 1h)",
+      "datasource": {"type": "victoriametrics-logs-datasource", "uid": "victorialogs"},
+      "gridPos": {"h": 5, "w": 6, "x": 6, "y": 8},
+      "targets": [
+        {"refId": "A", "queryType": "stats", "expr": "_time:1h | stats count() as logs"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "none"},
+      "fieldConfig": {"defaults": {"thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}}}
+    },
+    {
+      "type": "stat",
+      "title": "Hosts up",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 5, "w": 6, "x": 12, "y": 8},
+      "targets": [
+        {"refId": "A", "expr": "sum(up{job=\"node\"})"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background"},
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {"mode": "absolute", "steps": [
+            {"color": "red", "value": null},
+            {"color": "green", "value": 1}
+          ]}
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "S3 storage",
+      "description": "Worst-case across all rustfs-probe checks (upload/download/list/cleanup), every endpoint and probing host. FAIL if any check fails anywhere. NO DATA until a rustfs-probe is installed on an edge host.",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 5, "w": 6, "x": 18, "y": 8},
+      "links": [{"title": "Open RustFS S3 Probe", "url": "/d/aiops-rustfs-probe"}],
+      "targets": [
+        {"refId": "A", "expr": "min(rustfs_probe_success)"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "value"},
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "FAIL", "color": "red"}, "1": {"text": "OK", "color": "green"}}}
+          ],
+          "noValue": "NO DATA",
+          "thresholds": {"mode": "absolute", "steps": [
+            {"color": "red", "value": null},
+            {"color": "green", "value": 1}
+          ]}
+        }
+      }
+    }
+  ],
+
+  "version": 1
+}

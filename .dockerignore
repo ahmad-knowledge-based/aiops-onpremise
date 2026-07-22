@@ -1,0 +1,60 @@
+# Keep the build context lean — only ship app code + requirements.
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+secrets/
+
+# Git / CI
+.git/
+.github/
+.gitignore
+.claudeignore
+
+# Python build artifacts
+__pycache__/
+*.pyc
+.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage*
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Infra files not needed inside the Streamlit image
+docker-compose.yml
+docker-compose.dokploy.yml
+docker-compose.override.yml
+Dockerfile
+.dockerignore
+vector/
+victoriaLogs/
+mcp/
+
+# stack.example.yaml IS baked into the image via Dockerfile (don't exclude).
+# Any local override file is still excluded.
+stack.local.yaml
+stack.yaml
+
+# Local data & logs
+logs/
+*.log
+sample-logs/
+
+# Docs & binary notes
+*.md
+*.odt
+*.docx
+*.pdf
+.~lock.*#

@@ -1,0 +1,74 @@
+# ══════════════════════════════════════════════════════════════════════════
+# vmalert rules — PM2 process health (type: prometheus, against VictoriaMetrics)
+#
+# Source: pm2_* metrics from pm2-exporter (pm2-exporter/install.sh) on edge
+# hosts, exposed via node_exporter's textfile collector and scraped by vmagent.
+#
+# Labels: `instance` = friendly host name (relabeled from `host`);
+# `app` = PM2 process name; `user` = the PM2-owning user (a host can run
+# PM2 under several users — the user label keeps same-named apps distinct).
+# Thresholds are STARTING POINTS — tune per environment.
+# ══════════════════════════════════════════════════════════════════════════
+
+groups:
+  - name: pm2-process
+    type: prometheus
+    interval: 30s
+    rules:
+
+      # ─── 1. PM2 process not online ─────────────────────────────────────
+      # pm2_up == 0 means PM2 knows the process but it's stopped/errored/etc.
+      # (A process that PM2 has been deleted from disappears entirely — not
+      # covered here; that's the deferred Pm2Missing rule.)
+      - alert: Pm2ProcessDown
+        expr: pm2_up == 0
+        for: 2m
+        labels:
+          severity: critical
+          category: pm2
+        annotations:
+          summary: "PM2 process {{ $labels.app }} (user {{ $labels.user }}) is down on {{ $labels.instance }}"
+          description: "pm2_up=0 for {{ $labels.app }} (pm_id {{ $labels.pm_id }}, user {{ $labels.user }}) for 2m — stopped, errored, or crashed."
+
+      # ─── 2. Restart loop ───────────────────────────────────────────────
+      # A healthy process restarts rarely. >5 restarts in 10m = crash loop.
+      # increase() handles the counter reset when PM2 itself restarts.
+      - alert: Pm2RestartLoop
+        expr: increase(pm2_restarts_total[10m]) > 5
+        for: 0m
+        labels:
+          severity: warning
+          category: pm2
+        annotations:
+          summary: "PM2 restart loop: {{ $labels.app }} (user {{ $labels.user }}) on {{ $labels.instance }}"
+          description: "{{ $value | printf \"%.0f\" }} restarts in 10m for {{ $labels.app }} (user {{ $labels.user }}) — likely crashing on boot."
+
+      # ─── 3. High process memory ────────────────────────────────────────
+      # Catch a leaking Node process before the host-level HighMemory fires.
+      # 1.5 GiB default — tune to the app's expected working set.
+      - alert: Pm2HighMemory
+        expr: pm2_memory_bytes > 1.5 * 1024 * 1024 * 1024
+        for: 10m
+        labels:
+          severity: warning
+          category: pm2
+        annotations:
+          summary: "PM2 process {{ $labels.app }} (user {{ $labels.user }}) high memory on {{ $labels.instance }}"
+          description: "{{ $value | printf \"%.0f\" }} bytes RSS for {{ $labels.app }} (user {{ $labels.user }}, threshold 1.5 GiB) for 10m — possible leak."
+
+      # ─── 4. Collector stopped updating (staleness) ─────────────────────
+      # node_exporter exposes node_textfile_mtime_seconds per .prom file.
+      # If pm2.prom stops being refreshed (timer died, pm2 daemon gone),
+      # this fires — otherwise stale pm2_up values would mislead.
+      - alert: Pm2ExporterStale
+        # (.*/)? prefix: the `file` label carries the FULL PATH on this
+        # node_exporter and PromQL regexes are fully anchored — without the
+        # prefix this matcher can never match and the alert can never fire.
+        expr: time() - node_textfile_mtime_seconds{file=~"(.*/)?pm2-.*\\.prom"} > 120
+        for: 5m
+        labels:
+          severity: warning
+          category: pm2
+        annotations:
+          summary: "PM2 metrics stale on {{ $labels.instance }} ({{ $labels.file }})"
+          description: "{{ $labels.file }} hasn't been refreshed in >2m — that user's pm2-metrics timer or PM2 daemon may be down. PM2 alerts for it are unreliable until fixed."

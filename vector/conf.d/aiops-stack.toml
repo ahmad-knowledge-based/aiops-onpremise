@@ -1,0 +1,72 @@
+# ──────────────────────────────────────────────────────────────────────
+# Vector source + transform: AIOps central stack self-monitoring
+#
+# Captures stdout/stderr from the AIOps Compose containers themselves
+# (victorialogs, streamlit, grafana, vmalert, alertmanager) so the agent
+# can investigate stack-level issues — e.g. "did Alertmanager fail to
+# reach Telegram?", "is vmalert evaluating rules?".
+#
+# INSTALL ON THE CENTRAL HOST ONLY (the one running docker-compose).
+# Requires the Vector process to have read access to /var/run/docker.sock
+# — typically: `usermod -aG docker vector` after vector/install.sh.
+#
+# To monitor only Alertmanager (per the original request), trim
+# `include_containers` to just "aiops-alertmanager".
+# ──────────────────────────────────────────────────────────────────────
+
+[sources.aiops_stack]
+type = "docker_logs"
+include_containers = [
+  "aiops-alertmanager",
+  "aiops-vmalert",
+  "aiops-grafana",
+  "aiops-victorialogs",
+  "aiops-streamlit",
+]
+# Skip Vector's own container if you ever containerize it (we don't today),
+# to avoid a feedback loop.
+exclude_containers = ["aiops-vector"]
+
+[transforms.normalize_aiops_stack]
+type = "remap"
+inputs = ["aiops_stack"]
+source = '''
+  .source_type = "aiops-stack"
+  .host = get_hostname!()
+  ._msg = string!(.message)
+  ._time = format_timestamp!(now(), format: "%+")
+  .domain = "-"
+
+  # docker_logs sets .stream to "stdout"|"stderr"
+  stream_field = .stream
+  if is_string(stream_field) {
+    .log_stream = string!(stream_field)
+  } else {
+    .log_stream = "stdout"
+  }
+
+  # Container name → app_name (strip "aiops-" prefix for readability:
+  # "aiops-alertmanager" → "alertmanager").
+  container_field = .container_name
+  if is_string(container_field) {
+    container = string!(container_field)
+    .app_name = replace(container, "aiops-", "")
+  } else {
+    .app_name = "-"
+  }
+
+  .pid = "-"
+
+  # Log level heuristic — covers Go-style (level=warn), JSON
+  # ("level":"warn"), Python/Streamlit (WARNING/ERROR), and plaintext.
+  msg_upper = upcase(._msg)
+  if contains(msg_upper, "LEVEL=ERROR") || contains(msg_upper, "\"LEVEL\":\"ERROR\"") || contains(msg_upper, "ERROR") || contains(msg_upper, "FATAL") || contains(msg_upper, "PANIC") {
+    .log_level = "ERROR"
+  } else if contains(msg_upper, "LEVEL=WARN") || contains(msg_upper, "\"LEVEL\":\"WARN\"") || contains(msg_upper, "WARN") || contains(msg_upper, "WARNING") {
+    .log_level = "WARN"
+  } else if contains(msg_upper, "LEVEL=DEBUG") || contains(msg_upper, "DEBUG") {
+    .log_level = "DEBUG"
+  } else {
+    .log_level = "INFO"
+  }
+'''

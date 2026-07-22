@@ -1,0 +1,27 @@
+# ── AIOps On-Premise — Python dependencies ───────────────────
+# Pin majors only; let pip resolve patches.
+
+# Core agent
+langchain>=0.3,<0.4
+langchain-community>=0.3,<0.4
+
+# LLM providers (Priority 1)
+langchain-groq>=0.2,<0.3
+langchain-google-genai>=2.0,<3.0
+# OpenAI-compatible gateway (LLM_PROVIDER=9router — self-hosted router
+# with provider fallback; also works against any /v1-compatible endpoint)
+langchain-openai>=0.2,<0.4
+
+# UI
+streamlit>=1.40,<2.0
+
+# HTTP client for VictoriaLogs
+httpx>=0.27,<1.0
+
+# Config
+python-dotenv>=1.0,<2.0
+pyyaml>=6.0,<7.0
+jinja2>=3.1,<4.0
+
+# (Phase 3) MCP
+# fastmcp>=0.2

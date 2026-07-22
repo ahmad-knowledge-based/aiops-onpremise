@@ -1,0 +1,42 @@
+# ──────────────────────────────────────────────────────────────────────
+# Vector source + transform: PHP-FPM
+# Adjust the include globs to match your distro / php version layout.
+# ──────────────────────────────────────────────────────────────────────
+
+[sources.php_fpm]
+type = "file"
+include = [
+  "/var/log/php-fpm/*.log",
+  "/var/log/php*-fpm.log",
+  "/var/log/php/*.log",
+]
+read_from = "end"
+ignore_older_secs = 86400
+
+[transforms.normalize_php_fpm]
+type = "remap"
+inputs = ["php_fpm"]
+source = '''
+  .source_type = "php-fpm"
+  .host = get_hostname!()
+  ._msg = string!(.message)
+  ._time = format_timestamp!(now(), format: "%+")
+  .log_stream = "error"
+  .domain = "-"
+  .pid = "-"
+
+  file_path = string!(.file)
+  filename = string(split(file_path, "/")[-1]) ?? ""
+  .app_name = replace(filename, ".log", "")
+
+  msg_upper = upcase(._msg)
+  if contains(msg_upper, "ERROR") || contains(msg_upper, "FATAL") || contains(msg_upper, "ALERT") {
+    .log_level = "ERROR"
+  } else if contains(msg_upper, "WARN") || contains(msg_upper, "NOTICE") {
+    .log_level = "WARN"
+  } else if contains(msg_upper, "DEBUG") {
+    .log_level = "DEBUG"
+  } else {
+    .log_level = "INFO"
+  }
+'''

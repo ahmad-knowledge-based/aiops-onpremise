@@ -1,0 +1,83 @@
+# ══════════════════════════════════════════════════════════════════════════
+# vmalert rules — RustFS S3 synthetic probe (type: prometheus, VictoriaMetrics)
+#
+# Source: rustfs_probe_* metrics from rustfs-probe/ (edge add-on), exposed via
+# node_exporter's textfile collector and scraped by vmagent.
+#
+# Labels: `endpoint` = S3 URL being probed (e.g. https://assets.example.com);
+# `check` = upload|download|list|cleanup; `instance` = the host the probe RUNS
+# FROM (friendly name via relabel). If the same endpoint fails from every
+# instance it's a RustFS problem; from one instance only, a network problem
+# on that segment.
+#
+# Picked up automatically by vmalert-metrics (-rule=/etc/vmalert/rules/metrics/*.yml).
+# severity: critical routes to the critical Telegram chat (see alertmanager.yml.tmpl).
+# ══════════════════════════════════════════════════════════════════════════
+
+groups:
+  - name: rustfs-probe
+    type: prometheus
+    interval: 30s
+    rules:
+
+      # ─── 1. S3 functionality check failing ─────────────────────────────
+      # Any of upload/download/list/cleanup failing for 2m straight (probe
+      # runs every 60s → at least 2 consecutive failures, filters blips).
+      # `download` failure includes checksum mismatch (data corruption),
+      # not just transport errors.
+      - alert: RustfsProbeFailed
+        expr: rustfs_probe_success == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: rustfs
+        annotations:
+          summary: "S3 {{ $labels.check }} check FAILING on {{ $labels.endpoint }} (probed from {{ $labels.instance }})"
+          description: "Synthetic {{ $labels.check }} against {{ $labels.endpoint }} has failed for 2m (probe '{{ $labels.probe }}' running on {{ $labels.instance }}). If it fails from every probing host, RustFS itself is down; from this host only, suspect the network path. HTTP code + latency: 'RustFS S3 Probe' dashboard."
+
+      # ─── 2. Whole endpoint down (all checks failing) ───────────────────
+      # Stronger signal than a single check: nothing works from this vantage.
+      # Fires alongside #1; same alertname grouping keys keep Telegram tidy.
+      - alert: RustfsEndpointDown
+        expr: max by (endpoint, instance, probe) (rustfs_probe_success) == 0
+        for: 3m
+        labels:
+          severity: critical
+          category: rustfs
+        annotations:
+          summary: "S3 endpoint {{ $labels.endpoint }} is DOWN (all checks failing from {{ $labels.instance }})"
+          description: "Upload, download, list AND cleanup all failing against {{ $labels.endpoint }} for 3m from {{ $labels.instance }} — endpoint unreachable or storage fully broken."
+
+      # ─── 3. Probe latency degraded ─────────────────────────────────────
+      # 64 KiB object ops should be sub-second on a healthy LAN/WAN path.
+      # Sustained >5s means the endpoint (or path to it) is degraded even
+      # if requests still succeed. Tune per environment.
+      - alert: RustfsProbeSlow
+        expr: rustfs_probe_duration_seconds > 5
+        for: 10m
+        labels:
+          severity: warning
+          category: rustfs
+        annotations:
+          summary: "S3 {{ $labels.check }} slow on {{ $labels.endpoint }} (from {{ $labels.instance }})"
+          description: "{{ $labels.check }} taking {{ $value | printf \"%.1f\" }}s (threshold 5s) for 10m against {{ $labels.endpoint }} — degraded storage or network path."
+
+      # ─── 4. Probe stopped running (staleness guard) ────────────────────
+      # node_exporter exposes node_textfile_mtime_seconds per .prom file.
+      # If the probe timer dies, rustfs_probe_success would go stale-green —
+      # this rule makes the dead probe itself alertable (mirrors
+      # Pm2ExporterStale). Probe cadence 60s → >5m without refresh is wrong.
+      #
+      # NOTE: the `file` label carries the FULL PATH on this node_exporter
+      # (e.g. /var/lib/node_exporter/textfile/rustfs-probe-assets.prom),
+      # and PromQL regexes are fully anchored — hence the (.*/)? prefix so
+      # the matcher works for both basename and full-path label values.
+      - alert: RustfsProbeStale
+        expr: time() - node_textfile_mtime_seconds{file=~"(.*/)?rustfs-probe-.*\\.prom"} > 300
+        for: 5m
+        labels:
+          severity: warning
+          category: rustfs
+        annotations:
+          summary: "RustFS probe stale on {{ $labels.instance }} ({{ $labels.file }})"
+          description: "{{ $labels.file }} hasn't been refreshed in >5m — the rustfs-probe timer on {{ $labels.instance }} is likely dead. S3 probe alerts are unreliable until fixed: journalctl -u 'rustfs-probe@*.service'"

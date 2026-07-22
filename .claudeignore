@@ -1,0 +1,69 @@
+# ──────────────────────────────────────────────────────────────
+# .claudeignore — files Claude should NOT read into context.
+# Goal: keep the context window focused on source code.
+# Excludes secrets, large data, build artifacts, and binaries.
+# ──────────────────────────────────────────────────────────────
+
+# Secrets (defense in depth — also in .gitignore)
+.env
+.env.*
+*.pem
+*.key
+secrets/
+credentials.json
+
+# Python build & cache
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.tox/
+htmlcov/
+.coverage*
+*.egg-info/
+build/
+dist/
+
+# Binary / non-text source-of-truth documents
+# (CLAUDE.md is the canonical reference — the .odt notes are a duplicate)
+*.odt
+*.docx
+*.xlsx
+*.pdf
+*.pptx
+.~lock.*#
+
+# Large data & runtime artifacts
+vector/data/
+victoriaLogs/data/
+victoriaLogs/storage/
+sample-logs/
+log-dumps/
+logs/
+*.log
+*.vlog
+*.parquet
+*.csv.gz
+
+# Media
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.mp4
+*.zip
+*.tar
+*.tar.gz
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Git internals
+.git/

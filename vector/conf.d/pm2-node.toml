@@ -1,0 +1,50 @@
+# ──────────────────────────────────────────────────────────────────────
+# Vector source + transform: PM2 (Node.js process manager)
+# Adjust the include glob if your PM2 home is non-standard.
+# ──────────────────────────────────────────────────────────────────────
+
+[sources.pm2]
+type = "file"
+include = ["/home/*/.pm2/logs/*.log"]
+read_from = "end"
+ignore_older_secs = 86400
+
+[transforms.normalize_pm2]
+type = "remap"
+inputs = ["pm2"]
+source = '''
+  .source_type = "pm2"
+  .host = get_hostname!()
+  ._msg = string!(.message)
+  ._time = format_timestamp!(now(), format: "%+")
+
+  file_path = string!(.file)
+  # split(s, "/")[-1] is typed `string | null` — coerce to string with a
+  # default so downstream replace()/ends_with() see a plain string.
+  filename = string(split(file_path, "/")[-1]) ?? ""
+
+  if ends_with(filename, "-error.log") {
+    .log_stream = "stderr"
+    .app_name = replace(filename, "-error.log", "")
+  } else if ends_with(filename, "-out.log") {
+    .log_stream = "stdout"
+    .app_name = replace(filename, "-out.log", "")
+  } else {
+    .log_stream = "stdout"
+    .app_name = replace(filename, ".log", "")
+  }
+
+  msg_upper = upcase(._msg)
+  if contains(msg_upper, "ERROR") || contains(msg_upper, "FATAL") {
+    .log_level = "ERROR"
+  } else if contains(msg_upper, "WARN") {
+    .log_level = "WARN"
+  } else if contains(msg_upper, "DEBUG") {
+    .log_level = "DEBUG"
+  } else {
+    .log_level = "INFO"
+  }
+
+  .domain = "-"
+  .pid = "-"
+'''

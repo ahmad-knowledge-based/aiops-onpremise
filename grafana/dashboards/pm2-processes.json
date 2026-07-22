@@ -1,0 +1,221 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "tags": ["aiops", "pm2", "metrics"],
+  "timezone": "browser",
+  "title": "PM2 Processes",
+  "uid": "aiops-pm2-processes",
+  "weekStart": "",
+  "refresh": "30s",
+  "time": {"from": "now-3h", "to": "now"},
+  "timepicker": {},
+
+  "templating": {
+    "list": [
+      {
+        "name": "instance",
+        "label": "Host",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+        "query": "label_values(pm2_up, instance)",
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {"selected": true, "text": "All", "value": "$__all"}
+      },
+      {
+        "name": "user",
+        "label": "PM2 user",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+        "query": "label_values(pm2_up{instance=~\"^($instance)$\"}, user)",
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {"selected": true, "text": "All", "value": "$__all"}
+      },
+      {
+        "name": "app",
+        "label": "App",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+        "query": "label_values(pm2_up{instance=~\"^($instance)$\",user=~\"^($user)$\"}, app)",
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {"selected": true, "text": "All", "value": "$__all"}
+      }
+    ]
+  },
+
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Processes online",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
+      "targets": [
+        {"refId": "A", "expr": "sum(pm2_up{instance=~\"^($instance)$\",user=~\"^($user)$\",app=~\"^($app)$\"})"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background"},
+      "fieldConfig": {"defaults": {"thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}}}
+    },
+    {
+      "type": "stat",
+      "title": "Processes DOWN",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
+      "targets": [
+        {"refId": "A", "expr": "sum(pm2_up{instance=~\"^($instance)$\",user=~\"^($user)$\",app=~\"^($app)$\"} == bool 0)"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background"},
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {"mode": "absolute", "steps": [
+            {"color": "green", "value": null},
+            {"color": "red", "value": 1}
+          ]}
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Restarts (last 1h)",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 0},
+      "targets": [
+        {"refId": "A", "expr": "sum(increase(pm2_restarts_total{instance=~\"^($instance)$\",user=~\"^($user)$\",app=~\"^($app)$\"}[1h]))"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background"},
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "thresholds": {"mode": "absolute", "steps": [
+            {"color": "green", "value": null},
+            {"color": "yellow", "value": 5},
+            {"color": "red", "value": 20}
+          ]}
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Total processes",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 0},
+      "targets": [
+        {"refId": "A", "expr": "count(pm2_up{instance=~\"^($instance)$\",user=~\"^($user)$\",app=~\"^($app)$\"})"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "none"},
+      "fieldConfig": {"defaults": {"thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]}}}
+    },
+
+    {
+      "type": "table",
+      "title": "Process status",
+      "description": "One row per PM2 process. status: UP (online) / DOWN (stopped/errored/crashed).",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 9, "w": 24, "x": 0, "y": 4},
+      "targets": [
+        {"refId": "A", "expr": "pm2_up{instance=~\"^($instance)$\",user=~\"^($user)$\",app=~\"^($app)$\"}", "instant": true, "format": "table"}
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true, "__name__": true, "job": true, "role": true, "role_description": true},
+            "indexByName": {"instance": 0, "user": 1, "app": 2, "pm_id": 3, "Value": 4},
+            "renameByName": {"Value": "status", "instance": "host", "app": "process"}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "status"},
+            "properties": [
+              {"id": "mappings", "value": [
+                {"type": "value", "options": {"0": {"text": "DOWN", "color": "red", "index": 0}, "1": {"text": "UP", "color": "green", "index": 1}}}
+              ]},
+              {"id": "custom.cellOptions", "value": {"type": "color-background"}}
+            ]
+          }
+        ]
+      },
+      "options": {"showHeader": true, "sortBy": [{"displayName": "status", "desc": false}]}
+    },
+
+    {
+      "type": "timeseries",
+      "title": "CPU % per process",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 13},
+      "targets": [
+        {"refId": "A", "expr": "pm2_cpu_percent{instance=~\"^($instance)$\",user=~\"^($user)$\",app=~\"^($app)$\"}", "legendFormat": "{{user}}/{{app}}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "percent", "min": 0}},
+      "options": {"legend": {"displayMode": "table", "placement": "right", "calcs": ["mean", "max"]}}
+    },
+    {
+      "type": "timeseries",
+      "title": "Memory per process",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 13},
+      "targets": [
+        {"refId": "A", "expr": "pm2_memory_bytes{instance=~\"^($instance)$\",user=~\"^($user)$\",app=~\"^($app)$\"}", "legendFormat": "{{user}}/{{app}}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "bytes", "min": 0}},
+      "options": {"legend": {"displayMode": "table", "placement": "right", "calcs": ["mean", "max"]}}
+    },
+
+    {
+      "type": "timeseries",
+      "title": "Restart activity (per 5m)",
+      "description": "increase(pm2_restarts_total[5m]) — sustained nonzero = crash loop.",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 21},
+      "targets": [
+        {"refId": "A", "expr": "increase(pm2_restarts_total{instance=~\"^($instance)$\",user=~\"^($user)$\",app=~\"^($app)$\"}[5m])", "legendFormat": "{{user}}/{{app}}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0, "custom": {"drawStyle": "bars", "fillOpacity": 60}}},
+      "options": {"legend": {"displayMode": "table", "placement": "right", "calcs": ["sum"]}}
+    },
+    {
+      "type": "table",
+      "title": "Uptime per process",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 21},
+      "targets": [
+        {"refId": "A", "expr": "pm2_uptime_seconds{instance=~\"^($instance)$\",user=~\"^($user)$\",app=~\"^($app)$\"}", "instant": true, "format": "table"}
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true, "__name__": true, "job": true, "role": true, "role_description": true, "pm_id": true},
+            "indexByName": {"instance": 0, "user": 1, "app": 2, "Value": 3},
+            "renameByName": {"Value": "uptime", "instance": "host", "app": "process"}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {"matcher": {"id": "byName", "options": "uptime"}, "properties": [{"id": "unit", "value": "s"}]}
+        ]
+      },
+      "options": {"showHeader": true, "sortBy": [{"displayName": "uptime", "desc": false}]}
+    }
+  ],
+
+  "version": 1
+}

@@ -1,0 +1,47 @@
+# ──────────────────────────────────────────────────────────────────────
+# Vector source + transform: Generic Python applications
+# Adjust the include globs to match where YOUR Python apps log.
+# Parses the standard `logging` format:
+#   "2026-01-15 10:30:00,123 - module - LEVEL - message"
+# ──────────────────────────────────────────────────────────────────────
+
+[sources.python_apps]
+type = "file"
+include = [
+  "/var/log/myapp/*.log",
+  "/opt/*/logs/*.log",
+]
+read_from = "end"
+ignore_older_secs = 86400
+
+[transforms.normalize_python]
+type = "remap"
+inputs = ["python_apps"]
+source = '''
+  .source_type = "python"
+  .host = get_hostname!()
+  ._msg = string!(.message)
+  ._time = format_timestamp!(now(), format: "%+")
+  .log_stream = "stdout"
+  .domain = "-"
+  .pid = "-"
+
+  file_path = string!(.file)
+  filename = string(split(file_path, "/")[-1]) ?? ""
+  .app_name = replace(filename, ".log", "")
+
+  # Try to extract level from the standard Python logging format
+  parsed, err = parse_regex(._msg, r' - (?P<lvl>DEBUG|INFO|WARNING|ERROR|CRITICAL) - ')
+  if err == null {
+    lvl = upcase(string!(parsed.lvl))
+    if lvl == "WARNING" {
+      .log_level = "WARN"
+    } else if lvl == "CRITICAL" {
+      .log_level = "ERROR"
+    } else {
+      .log_level = lvl
+    }
+  } else {
+    .log_level = "INFO"
+  }
+'''

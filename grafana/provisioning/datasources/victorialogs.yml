@@ -1,0 +1,20 @@
+# Auto-provisioned at Grafana startup. Edits here apply on `docker compose restart grafana`.
+# The VictoriaLogs plugin must be present — installed via GF_INSTALL_PLUGINS in compose.
+apiVersion: 1
+
+datasources:
+  - name: VictoriaLogs
+    uid: victorialogs
+    type: victoriametrics-logs-datasource
+    access: proxy
+    url: http://victorialogs:9428
+    isDefault: true
+    editable: true
+    jsonData:
+      # 30s is too short — the Logs panel's "Live" mode streams via
+      # /select/logsql/tail and would drop every 30s on the datasource
+      # timeout. 3600s (1h) lets tail run cleanly while still catching
+      # genuinely hung stats/query calls. Tune lower if you don't use
+      # Live mode and want faster failure on stuck dashboards.
+      timeout: 3600
+      httpMethod: POST

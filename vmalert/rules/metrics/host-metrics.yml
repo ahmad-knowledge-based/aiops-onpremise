@@ -1,0 +1,118 @@
+# ══════════════════════════════════════════════════════════════════════════
+# vmalert rules — evaluated against VictoriaMetrics (type: prometheus)
+#
+# Source of metrics: node_exporter scraped by vmagent (see ../../../vmagent/).
+# Each `expr` is a MetricsQL/PromQL expression; vmalert fires one alert per
+# series satisfying the expression for the duration in `for:`.
+#
+# Thresholds are STARTING POINTS — tune after observing ~24h baseline.
+# ══════════════════════════════════════════════════════════════════════════
+
+groups:
+  - name: host-metrics
+    type: prometheus
+    interval: 30s
+    rules:
+
+      # ─── 1. Host down (scrape target unreachable) ──────────────────────
+      - alert: HostDown
+        expr: up{job="node"} == 0
+        for: 5m
+        labels:
+          severity: critical
+          category: availability
+        annotations:
+          summary: "Host {{ $labels.instance }} is down"
+          description: "node_exporter on {{ $labels.instance }} hasn't responded for 5 minutes"
+
+      # ─── 2. CPU usage (5-minute average across all cores) ──────────────
+      # node_cpu_seconds_total is a counter; rate() over 5m gives per-core
+      # busy seconds per second. (1 - idle) = busy fraction. avg() collapses
+      # cores to a single number per host. *100 → percent.
+      - alert: HighCpu
+        expr: |
+          100 * (1 - avg by (instance) (
+            rate(node_cpu_seconds_total{mode="idle"}[5m])
+          )) > 85
+        for: 10m
+        labels:
+          severity: warning
+          category: cpu
+        annotations:
+          summary: "High CPU on {{ $labels.instance }}"
+          description: "{{ $value | printf \"%.1f\" }}% CPU averaged over 5m (threshold 85%) for 10m"
+
+      # ─── 3. Memory pressure ────────────────────────────────────────────
+      # MemAvailable is what the kernel ACTUALLY considers reclaimable —
+      # better than (1 - MemFree/MemTotal) which counts page cache as used.
+      - alert: HighMemory
+        expr: |
+          100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
+        for: 10m
+        labels:
+          severity: warning
+          category: memory
+        annotations:
+          summary: "High memory on {{ $labels.instance }}"
+          description: "{{ $value | printf \"%.1f\" }}% memory used (threshold 90%) for 10m"
+
+      # ─── 4. Disk used percent ──────────────────────────────────────────
+      # avail_bytes is "available to non-root" — the correct denominator for
+      # "will an app fail to write?". fstype filter drops tmpfs / overlay
+      # noise that would otherwise pollute the alert stream.
+      - alert: DiskUsageHigh
+        expr: |
+          100 * (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|devtmpfs|overlay|squashfs|aufs|ramfs"}
+                     / node_filesystem_size_bytes{fstype!~"tmpfs|devtmpfs|overlay|squashfs|aufs|ramfs"}) > 90
+        for: 10m
+        labels:
+          severity: warning
+          category: disk
+        annotations:
+          summary: "Disk filling on {{ $labels.instance }}:{{ $labels.mountpoint }}"
+          description: "{{ $value | printf \"%.1f\" }}% used on {{ $labels.mountpoint }} ({{ $labels.fstype }})"
+
+      - alert: DiskUsageCritical
+        expr: |
+          100 * (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|devtmpfs|overlay|squashfs|aufs|ramfs"}
+                     / node_filesystem_size_bytes{fstype!~"tmpfs|devtmpfs|overlay|squashfs|aufs|ramfs"}) > 95
+        for: 5m
+        labels:
+          severity: critical
+          category: disk
+        annotations:
+          summary: "Disk almost full on {{ $labels.instance }}:{{ $labels.mountpoint }}"
+          description: "{{ $value | printf \"%.1f\" }}% used — service writes may start failing"
+
+      # ─── 5. Disk free in GB ────────────────────────────────────────────
+      # Catches "huge disk, % still looks fine, but raw headroom is tiny".
+      # Threshold of 5 GiB is reasonable for general apps; for log-heavy
+      # hosts (VictoriaLogs central) consider bumping to 20.
+      - alert: DiskFreeLow
+        expr: |
+          node_filesystem_avail_bytes{fstype!~"tmpfs|devtmpfs|overlay|squashfs|aufs|ramfs", mountpoint!~"/boot.*"} / 1024 / 1024 / 1024 < 5
+        for: 10m
+        labels:
+          severity: warning
+          category: disk
+        annotations:
+          summary: "Low disk headroom on {{ $labels.instance }}:{{ $labels.mountpoint }}"
+          description: "Only {{ $value | printf \"%.2f\" }} GiB available on {{ $labels.mountpoint }}"
+
+      # ─── 6. Disk will fill in <4h at current rate ──────────────────────
+      # predict_linear projects the linear regression of the last 1h forward
+      # 4h. <0 means available bytes will hit zero within 4h. The lower
+      # bound (>-10GiB) suppresses noise from already-empty disks and from
+      # disks that aren't truly trending downward.
+      - alert: DiskWillFillIn4h
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|devtmpfs|overlay|squashfs|aufs|ramfs"}[1h], 4 * 3600) < 0
+          and
+          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|devtmpfs|overlay|squashfs|aufs|ramfs"}[1h], 4 * 3600) > -10 * 1024 * 1024 * 1024
+        for: 30m
+        labels:
+          severity: critical
+          category: disk
+        annotations:
+          summary: "Disk projected to fill within 4h on {{ $labels.instance }}:{{ $labels.mountpoint }}"
+          description: "Linear projection from 1h trend: empty in <4h. Investigate the growth source."

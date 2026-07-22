@@ -1,0 +1,81 @@
+# ──────────────────────────────────────────────────────────────────────
+# Vector source + transform: Nginx (per-domain access + error logs)
+# Expects filenames like `<domain>.access.log` / `<domain>.error.log`,
+# or per-domain subdirectories under /var/log/nginx/<domain>/.
+# ──────────────────────────────────────────────────────────────────────
+
+[sources.nginx_error]
+type = "file"
+include = ["/var/log/nginx/*.error.log", "/var/log/nginx/*/error.log"]
+read_from = "end"
+ignore_older_secs = 86400
+
+[sources.nginx_access]
+type = "file"
+include = ["/var/log/nginx/*.access.log", "/var/log/nginx/*/access.log"]
+read_from = "end"
+ignore_older_secs = 86400
+
+[transforms.normalize_nginx_error]
+type = "remap"
+inputs = ["nginx_error"]
+source = '''
+  .source_type = "nginx"
+  .log_stream = "error"
+  .host = get_hostname!()
+  ._msg = string!(.message)
+  ._time = format_timestamp!(now(), format: "%+")
+  .app_name = "-"
+
+  file_path = string!(.file)
+  filename = string(split(file_path, "/")[-1]) ?? ""
+  .domain = replace(filename, ".error.log", "")
+
+  # nginx's error log carries its OWN severity tag plus PID#TID — e.g.:
+  #   [warn] 818434#818434: *258591 ...
+  # We parse BOTH in one pass:
+  #   • severity → canonical log_level (so [warn] isn't flattened to ERROR,
+  #     which would inflate the HighAppErrorRate alert rule)
+  #   • worker PID → its own field (so you can group/filter by worker)
+  #
+  # Lines that don't match this standard format fall through to
+  # log_level=ERROR / pid="-" — safe defaults since we're reading the
+  # error.log file specifically.
+  parsed = parse_regex(._msg, r'\[(?P<sev>debug|info|notice|warn|error|crit|alert|emerg)\] (?P<pid>\d+)#\d+:') ?? null
+  sev = ""
+  if parsed != null {
+    sev = string!(parsed.sev)
+    .pid = string!(parsed.pid)
+  } else {
+    .pid = "-"
+  }
+  if sev == "warn" {
+    .log_level = "WARN"
+  } else if sev == "debug" {
+    .log_level = "DEBUG"
+  } else if sev == "info" || sev == "notice" {
+    .log_level = "INFO"
+  } else {
+    # error / crit / alert / emerg — or unparseable
+    .log_level = "ERROR"
+  }
+'''
+
+[transforms.normalize_nginx_access]
+type = "remap"
+inputs = ["nginx_access"]
+source = '''
+  .source_type = "nginx"
+  .log_stream = "access"
+  .host = get_hostname!()
+  ._msg = string!(.message)
+  ._time = format_timestamp!(now(), format: "%+")
+  .app_name = "-"
+
+  file_path = string!(.file)
+  filename = string(split(file_path, "/")[-1]) ?? ""
+  .domain = replace(filename, ".access.log", "")
+
+  .log_level = "INFO"
+  .pid = "-"
+'''

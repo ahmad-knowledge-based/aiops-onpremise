@@ -1,0 +1,52 @@
+# ──────────────────────────────────────────────────────────────────────
+# Vector source + transform: Go services running under systemd
+# Reads from journald — any unit writing to stdout/stderr is captured.
+# EDIT `include_units` per host to whitelist your Go services.
+# ──────────────────────────────────────────────────────────────────────
+
+[sources.go_systemd]
+type = "journald"
+current_boot_only = true
+include_units = [
+  # "my-go-service.service",
+  # "another-go-service.service",
+]
+
+[transforms.normalize_go]
+type = "remap"
+inputs = ["go_systemd"]
+source = '''
+  .source_type = "systemd"
+  .host = get_hostname!()
+  ._msg = string!(.message)
+  ._time = format_timestamp!(now(), format: "%+")
+  .log_stream = "stdout"
+  .domain = "-"
+
+  unit_field = ._SYSTEMD_UNIT
+  if is_string(unit_field) {
+    .app_name = string!(unit_field)
+  } else {
+    .app_name = "-"
+  }
+
+  pid_field = ._PID
+  if is_string(pid_field) {
+    .pid = string!(pid_field)
+  } else if is_integer(pid_field) {
+    .pid = to_string!(pid_field)
+  } else {
+    .pid = "-"
+  }
+
+  msg_upper = upcase(._msg)
+  if contains(msg_upper, "ERROR") || contains(msg_upper, "FATAL") || contains(msg_upper, "PANIC") {
+    .log_level = "ERROR"
+  } else if contains(msg_upper, "WARN") {
+    .log_level = "WARN"
+  } else if contains(msg_upper, "DEBUG") {
+    .log_level = "DEBUG"
+  } else {
+    .log_level = "INFO"
+  }
+'''

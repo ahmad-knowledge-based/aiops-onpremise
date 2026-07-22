@@ -1,0 +1,74 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 0,
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Errors (last 1h)",
+      "datasource": {"type": "victoriametrics-logs-datasource", "uid": "victorialogs"},
+      "gridPos": {"h": 5, "w": 6, "x": 0, "y": 0},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "_time:1h log_level:ERROR | stats count() as total",
+          "queryType": "stats"
+        }
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background"},
+      "fieldConfig": {"defaults": {"thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 50}, {"color": "red", "value": 200}]}}}
+    },
+    {
+      "type": "stat",
+      "title": "Total log volume (last 1h)",
+      "datasource": {"type": "victoriametrics-logs-datasource", "uid": "victorialogs"},
+      "gridPos": {"h": 5, "w": 6, "x": 6, "y": 0},
+      "targets": [{"refId": "A", "expr": "_time:1h | stats count() as total", "queryType": "stats"}]
+    },
+    {
+      "type": "timeseries",
+      "title": "Log volume by source_type",
+      "datasource": {"type": "victoriametrics-logs-datasource", "uid": "victorialogs"},
+      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 5},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "* | stats by (source_type) count() as logs",
+          "queryType": "stats"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Errors by app_name",
+      "datasource": {"type": "victoriametrics-logs-datasource", "uid": "victorialogs"},
+      "gridPos": {"h": 9, "w": 12, "x": 12, "y": 5},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "log_level:ERROR | stats by (app_name) count() as errors",
+          "queryType": "stats"
+        }
+      ]
+    },
+    {
+      "type": "logs",
+      "title": "Recent errors",
+      "datasource": {"type": "victoriametrics-logs-datasource", "uid": "victorialogs"},
+      "gridPos": {"h": 10, "w": 24, "x": 0, "y": 14},
+      "targets": [{"refId": "A", "expr": "log_level:ERROR", "queryType": "instant"}],
+      "options": {"showTime": true, "wrapLogMessage": true, "dedupStrategy": "none"}
+    }
+  ],
+  "refresh": "60s",
+  "schemaVersion": 39,
+  "tags": ["aiops"],
+  "templating": {"list": []},
+  "time": {"from": "now-1h", "to": "now"},
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "AIOps Overview",
+  "uid": "aiops-overview",
+  "version": 1,
+  "weekStart": ""
+}

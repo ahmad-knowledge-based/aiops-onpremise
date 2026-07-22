@@ -1,0 +1,123 @@
+# ══════════════════════════════════════════════════════════════════════════
+# stack.example.yaml — Inventory of what THIS AIOps deployment monitors.
+#
+# This file IS the live config (the name "example" is a Dokploy artifact:
+# we keep it in the repo as the committed source, and the Dockerfile bakes
+# it into the Streamlit image as /app/stack.yaml at build time).
+#
+# Consumed by:
+#   • agent/prompts/render.py        → fills the LLM system prompt template
+#   • scripts/render-prometheus.py   → generates vmagent/prometheus.yml's
+#                                       edge-host scrape targets
+#   • (operator)                     → guides which vector/conf.d templates
+#                                       to install on each edge host
+#
+# Per-client workflow:
+#   1. Edit this file on the client's git branch
+#   2. Commit + push
+#   3. Dokploy (or `docker compose build`) rebuilds the image with the new
+#      inventory baked in
+#   4. Redeploy / restart streamlit
+#
+# The hosts/apps/domains below are FICTIONAL and only illustrate the shape.
+# Replace them with your own fleet.
+# ══════════════════════════════════════════════════════════════════════════
+
+deployment_name: "ACME Observability Lab"
+
+# Each host is a separate physical/virtual machine running Vector as a
+# systemd service that ships logs to the central VictoriaLogs endpoint.
+hosts:
+  - name: app01
+    role: "Production edge — Node.js (PM2) + Nginx reverse proxy"
+    # ── Metrics scraping ─────────────────────────────────────────────────
+    # `address` MUST be reachable from the central host's vmagent over the
+    # private fabric (Tailscale / WireGuard / VLAN). Omit the whole
+    # `metrics:` block on hosts where you haven't installed node_exporter.
+    metrics:
+      node_exporter:
+        address: 10.0.0.21      # ← this host's PRIVATE interface IP
+        port: 9100              # default node_exporter port
+    services:
+      - type: pm2
+        runtime: nodejs
+        log_path: /home/deploy/.pm2/logs/*.log
+        apps:
+          - storefront
+          - checkout-api
+          - catalog-api
+          - worker-queue
+      - type: nginx
+        runtime: c
+        log_paths:
+          access: /var/log/nginx/*.access.log
+          error:  /var/log/nginx/*.error.log
+        domains:
+          - shop.example.com
+          - api.example.com
+          - assets.example.com
+
+  - name: app02
+    role: "Production edge — Node.js (PM2) + Nginx reverse proxy"
+    metrics:
+      node_exporter:
+        address: 10.0.0.22
+        port: 9100
+    services:
+      - type: pm2
+        runtime: nodejs
+        log_path: /home/deploy/.pm2/logs/*.log
+        apps:
+          - reporting-api
+          - billing-api
+          - notifications-worker
+      - type: nginx
+        runtime: c
+        log_paths:
+          access: /var/log/nginx/*.access.log
+          error:  /var/log/nginx/*.error.log
+        domains:
+          - reports.example.com
+          - billing.example.com
+          - admin.example.com
+
+  - name: api01
+    role: "Production edge — PHP-FPM + Nginx"
+    metrics:
+      node_exporter:
+        address: 10.0.0.23
+        port: 9100
+    services:
+      - type: php-fpm
+        runtime: php
+        log_path: /var/log/php-fpm/*.log
+      - type: nginx
+        runtime: c
+        log_paths:
+          access: /var/log/nginx/*.access.log
+          error:  /var/log/nginx/*.error.log
+        domains:
+          - pay.example.com
+          - invoice.example.com
+
+  - name: dev01
+    role: "Development edge — Node.js (PM2) + Nginx reverse proxy"
+    metrics:
+      node_exporter:
+        address: 10.0.0.24
+        port: 9100
+    services:
+      - type: pm2
+        runtime: nodejs
+        log_path: /home/deploy/.pm2/logs/*.log
+        apps:
+          - storefront
+          - checkout-api
+      - type: nginx
+        runtime: c
+        log_paths:
+          access: /var/log/nginx/*.access.log
+          error:  /var/log/nginx/*.error.log
+        domains:
+          - dev-shop.example.com
+          - dev-api.example.com

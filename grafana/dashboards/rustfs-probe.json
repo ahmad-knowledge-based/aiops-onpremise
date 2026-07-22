@@ -1,0 +1,282 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "tags": ["aiops", "metrics", "rustfs", "s3"],
+  "timezone": "browser",
+  "title": "RustFS S3 Probe",
+  "uid": "aiops-rustfs-probe",
+  "weekStart": "",
+  "refresh": "60s",
+  "time": {"from": "now-6h", "to": "now"},
+  "timepicker": {},
+
+  "templating": {
+    "list": [
+      {
+        "name": "endpoint",
+        "label": "Endpoint",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+        "query": "label_values(rustfs_probe_success, endpoint)",
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {"selected": true, "text": "All", "value": "$__all"}
+      },
+      {
+        "name": "source",
+        "label": "Probed from",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+        "query": "label_values(rustfs_probe_success, instance)",
+        "refresh": 2,
+        "sort": 1,
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {"selected": true, "text": "All", "value": "$__all"}
+      }
+    ]
+  },
+
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Upload",
+      "description": "min() across selected endpoints/sources — shows FAIL if ANY selected probe fails this check.",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 5, "w": 4, "x": 0, "y": 0},
+      "targets": [
+        {"refId": "A", "expr": "min(rustfs_probe_success{check=\"upload\",endpoint=~\"^($endpoint)$\",instance=~\"^($source)$\"})"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "value"},
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "FAIL", "color": "red"}, "1": {"text": "OK", "color": "green"}}}
+          ],
+          "noValue": "NO DATA",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Download",
+      "description": "GET + SHA-256 round-trip verification. FAIL includes checksum mismatch (data corruption).",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 5, "w": 4, "x": 4, "y": 0},
+      "targets": [
+        {"refId": "A", "expr": "min(rustfs_probe_success{check=\"download\",endpoint=~\"^($endpoint)$\",instance=~\"^($source)$\"})"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "value"},
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "FAIL", "color": "red"}, "1": {"text": "OK", "color": "green"}}}
+          ],
+          "noValue": "NO DATA",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "List",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 5, "w": 4, "x": 8, "y": 0},
+      "targets": [
+        {"refId": "A", "expr": "min(rustfs_probe_success{check=\"list\",endpoint=~\"^($endpoint)$\",instance=~\"^($source)$\"})"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "value"},
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "FAIL", "color": "red"}, "1": {"text": "OK", "color": "green"}}}
+          ],
+          "noValue": "NO DATA",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Delete (cleanup)",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 5, "w": 4, "x": 12, "y": 0},
+      "targets": [
+        {"refId": "A", "expr": "min(rustfs_probe_success{check=\"cleanup\",endpoint=~\"^($endpoint)$\",instance=~\"^($source)$\"})"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background", "textMode": "value"},
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {"type": "value", "options": {"0": {"text": "FAIL", "color": "red"}, "1": {"text": "OK", "color": "green"}}}
+          ],
+          "noValue": "NO DATA",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Availability (24h)",
+      "description": "Share of probe runs in the last 24h where ALL checks passed, averaged over selected endpoints/sources.",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 5, "w": 4, "x": 16, "y": 0},
+      "targets": [
+        {"refId": "A", "expr": "100 * avg(avg_over_time(rustfs_probe_success{endpoint=~\"^($endpoint)$\",instance=~\"^($source)$\"}[24h]))"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "value"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 2,
+          "thresholds": {"mode": "absolute", "steps": [
+            {"color": "red",    "value": null},
+            {"color": "yellow", "value": 99},
+            {"color": "green",  "value": 99.9}
+          ]}
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Slowest check now",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 5, "w": 4, "x": 20, "y": 0},
+      "targets": [
+        {"refId": "A", "expr": "max(rustfs_probe_duration_seconds{endpoint=~\"^($endpoint)$\",instance=~\"^($source)$\"})"}
+      ],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "value"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 2,
+          "thresholds": {"mode": "absolute", "steps": [
+            {"color": "green",  "value": null},
+            {"color": "yellow", "value": 2},
+            {"color": "red",    "value": 5}
+          ]}
+        }
+      }
+    },
+
+    {
+      "type": "timeseries",
+      "title": "Check status over time (1 = OK, 0 = FAIL)",
+      "description": "Dips to 0 are failed probe runs. Legend: endpoint / check / probing host.",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 5},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rustfs_probe_success{endpoint=~\"^($endpoint)$\",instance=~\"^($source)$\"}",
+          "legendFormat": "{{endpoint}} {{check}} (from {{instance}})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0, "max": 1, "decimals": 0,
+          "custom": {"drawStyle": "line", "lineInterpolation": "stepAfter", "fillOpacity": 15, "spanNulls": false}
+        }
+      },
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["min", "mean"]}}
+    },
+    {
+      "type": "timeseries",
+      "title": "Probe latency per check",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 9, "w": 12, "x": 12, "y": 5},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rustfs_probe_duration_seconds{endpoint=~\"^($endpoint)$\",instance=~\"^($source)$\"}",
+          "legendFormat": "{{endpoint}} {{check}} (from {{instance}})"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"]}}
+    },
+
+    {
+      "type": "table",
+      "title": "Current status — endpoint × check × probing host",
+      "description": "HTTP code 0 = timeout / connection refused. Download FAIL with HTTP 200 = checksum mismatch.",
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "gridPos": {"h": 9, "w": 24, "x": 0, "y": 14},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rustfs_probe_success{endpoint=~\"^($endpoint)$\",instance=~\"^($source)$\"}",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "expr": "rustfs_probe_http_code{endpoint=~\"^($endpoint)$\",instance=~\"^($source)$\"}",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "expr": "rustfs_probe_duration_seconds{endpoint=~\"^($endpoint)$\",instance=~\"^($source)$\"}",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "filterFieldsByName",
+          "options": {"exclude": {"pattern": "^(__name__|Time)$"}}
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "job": true,
+              "role": true,
+              "role_description": true,
+              "host": true,
+              "cluster": true
+            },
+            "renameByName": {
+              "instance": "probed from",
+              "Value #A": "status",
+              "Value #B": "http code",
+              "Value #C": "latency (s)"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"custom": {"align": "auto"}},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "status"},
+            "properties": [
+              {"id": "mappings", "value": [
+                {"type": "value", "options": {"0": {"text": "FAIL", "color": "red"}, "1": {"text": "OK", "color": "green"}}}
+              ]},
+              {"id": "custom.cellOptions", "value": {"type": "color-background"}}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "latency (s)"},
+            "properties": [{"id": "decimals", "value": 3}]
+          }
+        ]
+      }
+    }
+  ],
+
+  "version": 1
+}

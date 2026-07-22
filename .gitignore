@@ -1,0 +1,130 @@
+# ──────────────────────────────────────────────────────────────
+# Secrets & local config — NEVER commit
+# ──────────────────────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+# Ignore the CONTENTS of any secrets/ directory (real tokens, passwords)
+# but allow the docs we ship inside it (README.md, .gitkeep) to be
+# tracked. `secrets/` with a trailing slash would exclude the whole
+# directory and Git would refuse to re-include anything beneath it.
+**/secrets/*
+!**/secrets/README.md
+!**/secrets/.gitkeep
+credentials.json
+
+# ──────────────────────────────────────────────────────────────
+# Python
+# ──────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.python-version
+
+# Testing & coverage
+.pytest_cache/
+.tox/
+.coverage
+.coverage.*
+htmlcov/
+.cache/
+nosetests.xml
+coverage.xml
+*.cover
+
+# Type checkers
+.mypy_cache/
+.dmypy.json
+.pyre/
+.pytype/
+.ruff_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# ──────────────────────────────────────────────────────────────
+# Streamlit
+# ──────────────────────────────────────────────────────────────
+.streamlit/secrets.toml
+
+# ──────────────────────────────────────────────────────────────
+# Vector & VictoriaLogs runtime artifacts
+# ──────────────────────────────────────────────────────────────
+# Edge-host Vector runtime data — never present in the repo, but listed
+# defensively in case an operator runs vector locally.
+vector/data/
+vector/*.log
+
+# Central VictoriaLogs storage (bind-mounted)
+victoriaLogs/data/*
+!victoriaLogs/data/.gitkeep
+victoriaLogs/storage/
+*.vlog
+
+# Central VictoriaMetrics storage (bind-mounted)
+victoriaMetrics/data/*
+!victoriaMetrics/data/.gitkeep
+
+# Per-deployment local override of stack.yaml (optional convention)
+stack.local.yaml
+
+# ──────────────────────────────────────────────────────────────
+# Logs & local sample data
+# ──────────────────────────────────────────────────────────────
+logs/
+*.log
+sample-logs/
+log-dumps/
+
+# ──────────────────────────────────────────────────────────────
+# Docker
+# ──────────────────────────────────────────────────────────────
+docker-compose.override.yml
+.docker/
+
+# ──────────────────────────────────────────────────────────────
+# Editor / IDE
+# ──────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.settings/
+
+# ──────────────────────────────────────────────────────────────
+# OS
+# ──────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ──────────────────────────────────────────────────────────────
+# LibreOffice / temp files
+# ──────────────────────────────────────────────────────────────
+.~lock.*#
+*.tmp
+*.bak
+
+
+##
+troubleshoot/*

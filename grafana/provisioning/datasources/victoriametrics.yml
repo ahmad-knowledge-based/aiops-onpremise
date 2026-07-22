@@ -1,0 +1,19 @@
+# Auto-provisioned at Grafana startup. VictoriaMetrics speaks the Prometheus
+# query API natively, so we use the built-in `prometheus` datasource type —
+# no plugin install required.
+apiVersion: 1
+
+datasources:
+  - name: VictoriaMetrics
+    uid: victoriametrics
+    type: prometheus
+    access: proxy
+    url: http://victoriametrics:8428
+    isDefault: false
+    editable: true
+    jsonData:
+      httpMethod: POST
+      timeInterval: 15s        # matches vmagent's scrape_interval
+      # VM-specific query optimizations — recognized by the official Prom
+      # datasource since Grafana 10.x via "Custom query parameters".
+      customQueryParameters: ""
