@@ -65,7 +65,7 @@
         "textMode": "auto",
         "wideLayout": true
       },
-      "pluginVersion": "11.3.0",
+      "pluginVersion": "13.0.2",
       "targets": [
         {
           "expr": "host:~\"^(${host:pipe})$\" AND app_name:~\"^(${app:pipe})$\" | stats count() as logs",
@@ -128,7 +128,7 @@
         "textMode": "auto",
         "wideLayout": true
       },
-      "pluginVersion": "11.3.0",
+      "pluginVersion": "13.0.2",
       "targets": [
         {
           "expr": "host:~\"^(${host:pipe})$\" AND app_name:~\"^(${app:pipe})$\" AND log_level:ERROR | stats count() as errors",
@@ -187,7 +187,7 @@
         "textMode": "auto",
         "wideLayout": true
       },
-      "pluginVersion": "11.3.0",
+      "pluginVersion": "13.0.2",
       "targets": [
         {
           "expr": "host:~\"^(${host:pipe})$\" AND app_name:~\"^(${app:pipe})$\" AND log_level:WARN | stats count() as warns",
@@ -247,7 +247,7 @@
         "textMode": "auto",
         "wideLayout": true
       },
-      "pluginVersion": "11.3.0",
+      "pluginVersion": "13.0.2",
       "targets": [
         {
           "expr": "_time:5m AND host:~\"^(${host:pipe})$\" | stats count() as recent",
@@ -337,7 +337,7 @@
           "sort": "none"
         }
       },
-      "pluginVersion": "11.3.0",
+      "pluginVersion": "13.0.2",
       "targets": [
         {
           "expr": "host:~\"^(${host:pipe})$\" AND app_name:~\"^(${app:pipe})$\" | stats by (source_type) count() as logs",
@@ -427,7 +427,7 @@
           "sort": "none"
         }
       },
-      "pluginVersion": "11.3.0",
+      "pluginVersion": "13.0.2",
       "targets": [
         {
           "expr": "host:~\"^(${host:pipe})$\" AND app_name:~\"^(${app:pipe})$\" AND log_level:(ERROR OR WARN) | stats by (log_level) count() as count",
@@ -471,10 +471,10 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 11,
+        "h": 5,
         "w": 24,
         "x": 0,
-        "y": 14
+        "y": 7
       },
       "id": 7,
       "options": {
@@ -489,7 +489,7 @@
         },
         "showHeader": true
       },
-      "pluginVersion": "11.3.0",
+      "pluginVersion": "13.0.2",
       "targets": [
         {
           "expr": "host:~\"^(${host:pipe})$\" AND log_level:ERROR AND _msg:~\"(?i).*$search.*\" | stats by (_msg) count() as occurrences | sort by (occurrences) desc | limit 20",
@@ -526,11 +526,12 @@
         "sortOrder": "Descending",
         "wrapLogMessage": true
       },
-      "pluginVersion": "11.3.0",
+      "pluginVersion": "13.0.2",
       "targets": [
         {
           "expr": "host:~\"^(${host:pipe})$\" AND app_name:~\"^(${app:pipe})$\" AND log_level:~\"^(${level:pipe})$\" AND _msg:~\"(?i).*$search.*\"",
           "queryType": "instant",
+          "maxLines": 1000,
           "refId": "A"
         }
       ],

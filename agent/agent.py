@@ -114,7 +114,12 @@ def build_agent() -> AgentExecutor:
         [
             ("system", load_system_prompt()),
             MessagesPlaceholder("chat_history", optional=True),
-            ("human", "{input}"),
+            # `input` is a MessagesPlaceholder (not ("human", "{input}")) so a
+            # turn can carry multimodal content — a HumanMessage whose content
+            # is a [text, image_url, ...] block list. The UI builds this via
+            # agent.vision.build_input_messages(); text-only turns pass a
+            # single plain-string HumanMessage, identical to the old behavior.
+            MessagesPlaceholder("input"),
             MessagesPlaceholder("agent_scratchpad"),
         ]
     )

@@ -1,0 +1,117 @@
+# ══════════════════════════════════════════════════════════════════════════
+# vmalert rules — evaluated against VictoriaLogs (type: vlogs)
+#
+# How it works:
+#   • Each `expr` is a LogsQL STATS query that returns rows of numbers.
+#   • Every row that survives the `filter ...` clause becomes one firing
+#     alert. The grouping labels (host, app_name, ...) become alert labels.
+#   • `{{ $value }}` in annotations is the numeric value of the stat column.
+#
+# Thresholds below are STARTING POINTS — tune per environment after seeing
+# real baseline traffic for ~24h.
+# ══════════════════════════════════════════════════════════════════════════
+
+groups:
+  - name: aiops-onpremise
+    type: vlogs
+    interval: 1m
+    rules:
+
+      # ─── 1. Elevated ERROR rate per app ────────────────────────────────
+      - alert: HighAppErrorRate
+        expr: |
+          _time:5m log_level:ERROR
+          | stats by (app_name, host) count() as errors_5m
+          | filter errors_5m:>50
+        for: 2m
+        labels:
+          severity: warning
+          category: error_rate
+        annotations:
+          summary: "Elevated errors on {{ $labels.app_name }} @ {{ $labels.host }}"
+          description: "{{ $value }} ERROR-level logs in last 5m (threshold 50)"
+
+      # ─── 2. Nginx 5xx response surge ────────────────────────────────────
+      # Assumes the default `combined` access log format — status code is
+      # surrounded by spaces in _msg. Adjust the regex if your format differs.
+      - alert: NginxFiveXxSurge
+        expr: |
+          _time:5m source_type:nginx log_stream:access AND _msg:~" 5\\d{2} "
+          | stats by (host, domain) count() as fivexx_5m
+          | filter fivexx_5m:>30
+        for: 2m
+        labels:
+          severity: warning
+          category: http_5xx
+        annotations:
+          summary: "Nginx 5xx surge on {{ $labels.domain }}"
+          description: "{{ $value }} 5xx responses in last 5m on {{ $labels.host }}"
+
+      # ─── 3. PHP-FPM fatal errors (any occurrence is critical) ──────────
+      - alert: PhpFatalError
+        expr: |
+          _time:5m source_type:php-fpm AND _msg:~"(?i)fatal"
+          | stats by (host, app_name) count() as fatals_5m
+          | filter fatals_5m:>0
+        labels:
+          severity: critical
+          category: app_crash
+        annotations:
+          summary: "PHP fatal on {{ $labels.app_name }} @ {{ $labels.host }}"
+          description: "{{ $value }} fatal error(s) in last 5m"
+
+      # ─── 4. Crash / OOM keywords across any stack ───────────────────────
+      - alert: ProcessCrashKeyword
+        expr: |
+          _time:5m AND (_msg:~"(?i)panic" OR _msg:~"(?i)out of memory" OR _msg:~"(?i)killed by signal" OR _msg:~"(?i)segmentation fault")
+          | stats by (host, app_name, source_type) count() as hits
+          | filter hits:>0
+        labels:
+          severity: critical
+          category: app_crash
+        annotations:
+          summary: "Crash keyword on {{ $labels.app_name }} @ {{ $labels.host }}"
+          description: "{{ $value }} hit(s) — source_type={{ $labels.source_type }}"
+
+      # ─── 5. systemd unit failure ────────────────────────────────────────
+      - alert: SystemdUnitFailed
+        expr: |
+          _time:5m source_type:systemd AND _msg:~"(?i)(main process exited|failed with result|service entered failed state)"
+          | stats by (host, app_name) count() as hits
+          | filter hits:>0
+        labels:
+          severity: critical
+          category: app_crash
+        annotations:
+          summary: "systemd unit failure: {{ $labels.app_name }} @ {{ $labels.host }}"
+          description: "{{ $value }} failure event(s) in last 5m"
+
+      # ─── 6. Host log silence (edge agent or host may be down) ──────────
+      # Threshold of 5 logs / 30m is intentionally lax to catch truly silent
+      # hosts without flapping on quiet services. Tune per environment.
+      # - alert: HostLogSilence
+      #   expr: |
+      #     _time:30m
+      #     | stats by (host) count() as total_30m
+      #     | filter total_30m:<5
+      #   for: 5m
+      #   labels:
+      #     severity: warning
+      #     category: ingestion
+      #   annotations:
+      #     summary: "Host {{ $labels.host }} appears silent"
+      #     description: "Only {{ $value }} logs ingested in last 30m — Vector agent or host may be down"
+
+      # ─── 7. Authentication / authorization failures spike ──────────────
+      - alert: AuthFailureSpike
+        expr: |
+          _time:5m AND _msg:~"(?i)(unauthorized|forbidden|authentication failed|invalid credentials|401 |403 )"
+          | stats by (host, app_name) count() as auth_fail_5m
+          | filter auth_fail_5m:>100
+        for: 5m
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "Auth failure spike on {{ $labels.app_name }} @ {{ $labels.host }}"
+          description: "{{ $value }} auth-failure log lines in last 5m — possible brute force"

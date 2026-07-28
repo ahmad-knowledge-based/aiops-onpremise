@@ -331,6 +331,15 @@ when you're stuck.
 
 ## Tips that save time
 
+- **Set an explicit line limit on logs panels.** The VictoriaLogs "Line
+  limit" field maps to `maxLines` on the query target in the panel JSON
+  (e.g. `"maxLines": 1000` on the Host Investigator *Live log stream*
+  panel). Without it the panel falls back to the plugin default; a fixed
+  ceiling caps how many lines the browser renders (newest first for
+  `queryType: instant`) and keeps the tab responsive on chatty hosts. It's
+  independent of the dashboard time range — within the range you still get
+  at most `maxLines` lines. Set it in the JSON (provisioned dashboards
+  ignore UI edits unless `allowUiUpdates: true`), then rebuild grafana.
 - **`includeAll` on `$host` and `$app`** dropdowns lets one dashboard
   serve both fleet-wide and per-host investigation. Pick "All" → see
   everything; pick a specific host → drill in.

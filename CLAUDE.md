@@ -171,10 +171,15 @@ Key facts:
   system prompt + the 4 real tools wrapped as recorders returning canned
   data) and injects a FIXED `Current UTC time` via the same
   `build_ui_context()` the UI uses, then asserts on captured tool-call
-  args across 5 categories: (1) time computation, (2) UI-context
-  precedence (question beats sidebar), (3) inventory grounding, (4)
-  zero-result retry/widen fallback, (5) read-only refusals. CRITICAL
-  checks gate exit code; ADVISORY don't. `--only 1,5` runs a subset.
+  args (plus, for vision, the answer text + wall-clock latency) across 6
+  categories: (1) time computation, (2) UI-context precedence (question
+  beats sidebar), (3) inventory grounding, (4) zero-result retry/widen
+  fallback, (5) read-only refusals, (6) vision — an image-only token
+  rendered into a synthetic screenshot must round-trip into the answer/tool
+  args, with a gating latency ceiling + advisory SLA target; skipped when
+  `supports_vision()` is false. The suite's executor mirrors production via
+  `MessagesPlaceholder("input")` so text and image turns share one path.
+  CRITICAL checks gate exit code; ADVISORY don't. `--only 6` runs a subset.
   Gateways translate API formats AND can degrade instruction-following;
   mangled tool calls or a hallucinated date = broken agent. Exit 0 =
   safe. Full doc: `docs/qa-testing.md → LLM prompt-logic correctness`.
@@ -213,6 +218,32 @@ Key facts:
 - Expandable raw log viewer (`st.expander`)
 - VictoriaLogs connection health status indicator
 - Dark mode (native Streamlit theme)
+
+**Image attachments — ephemeral vision (`agent/vision.py`):** the chat accepts
+image uploads via `st.chat_input(accept_file="multiple", …)` (needs Streamlit
+≥1.43). Each upload is re-encoded IN MEMORY through Pillow (`process_image` —
+strips EXIF, flattens to RGB, caps the long edge at 1568 px) and sent to the
+LLM as an inline base64 `image_url` block **for that turn only — never written
+to disk or object storage.** This is a deliberate design choice to preserve
+the **read-only doctrine**: there is no upload/write path at all (contrast the
+RustFS-persistence option, which was rejected precisely because it would need
+one). Prior turns' images are not resent (history is text-only via
+`session_messages_to_langchain`), bounding token cost.
+- **Provider gate:** `supports_vision()` decides whether the configured model
+  can read images — `gemini` yes, `groq` default llama-3.3 no (Llama-4/vision
+  models yes), `9router` combo-dependent. Override with `LLM_SUPPORTS_VISION`.
+  A text-only model is never handed image blocks; the UI keeps the image in the
+  transcript for the human and answers text-only with a notice.
+- **Agent input contract changed for this:** `build_agent()`'s prompt uses
+  `MessagesPlaceholder("input")` (not `("human", "{input}")`) so a turn can
+  carry a multimodal content-block list. `ui/app.py` builds it via
+  `agent.vision.build_input_messages()`; text-only turns pass a single
+  plain-string `HumanMessage`, byte-identical to the old behavior. Any new
+  caller of `build_agent().invoke` must pass `input` as a list of messages,
+  not a string.
+- **Data governance:** a screenshot can carry more sensitive data than a log
+  line — sending it to a cloud model is off-prem egress, same caveat as the
+  9router log-excerpt note.
 
 ---
 
@@ -416,6 +447,7 @@ Net effect: **nothing per-deployment is hardcoded in committed config** — the 
 
 - **Variable interpolations MUST be anchored.** LogsQL: `field:~"^(${var:pipe})$"`. PromQL: `field=~"^($var)$"`. Without `^(...)$` the operator is a SUBSTRING regex match — `app_name:~"-"` matches every value containing a hyphen, silently breaking the filter. See [`grafana/dashboards/README.md`](./grafana/dashboards/README.md) → Common gotchas for the full bestiary.
 - **Text-box variables (e.g. `$search`) need empty-safe wrapping.** Use `_msg:~"(?i).*$search.*"` so empty input is a no-op (matches everything). Apply text-box filters ONLY to content-heavy panels (logs panel, top-messages table) — never to count/timeseries panels, where the filter distorts the trend.
+- **Logs panels need an explicit line limit.** The datasource "Line limit" field is `maxLines` on the panel's query target in JSON (e.g. `"maxLines": 1000` on `host-investigator.json`'s *Live log stream* panel, id 8). It caps how many lines the browser renders (newest first for `queryType: instant`) and is independent of the time range. Set it in the JSON — a provisioned dashboard ignores UI edits unless `allowUiUpdates: true` — then rebuild grafana.
 - **Provisioned dashboards aren't editable through the UI by default.** `allowUiUpdates: true` in `provisioning/dashboards/default.yml` lets you save UI edits, then re-export to git when ready. Otherwise the next provisioner sweep overwrites your work.
 - **"Welcome to Grafana" is the default home dashboard, not a settings string.** To rebrand it, ship a dashboard (`grafana/dashboards/welcome.json`, uid `aiops-welcome`) and point Grafana at it with `GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/welcome.json`. Set in both compose files' grafana env.
 - **White-label on Grafana 13 OSS = favicon + home page only. The logo is NOT overlay-able.** The login/nav logo and "Welcome to Grafana" text are compiled into Grafana's frontend JS bundle, so overlaying `public/img/grafana_icon.svg` is a silent no-op (that's why logo branding is Enterprise). What works: (1) **favicon** — `grafana/Dockerfile` COPYs `branding/fav32.png` + `apple-touch-icon.png` over `public/img/` (served via the `[[.FavIcon]]`/`[[.AppleTouchIcon]]` templates); (2) **home page** — `welcome.json` + `GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH`. Both compose files build the grafana image (native via `build:` + keeps provisioning/dashboards bind-mounts), so both get the favicon. PNGs are committed (rasterized from `branding/icon.svg` via `rsvg-convert`) so fresh clones/Dokploy need no rasterizer. **Deliberately NOT done:** login/nav logo (would need Enterprise or a brittle reverse-proxy DOM injection — we chose the supported, upgrade-safe path). Footer/login-background are Enterprise-only.

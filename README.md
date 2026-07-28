@@ -504,6 +504,31 @@ both compose files wire `extra_hosts: host.docker.internal:host-gateway`.
 > restrict combos to providers the client has approved; free-tier
 > fallbacks may retain inputs. Rollback is always `LLM_PROVIDER=groq`.
 
+### Attaching images to the chat (ephemeral vision)
+
+The chat input accepts image attachments — drop in a screenshot of an error
+page, a Grafana panel, or a stack trace and ask the agent about it. Each image
+is re-encoded in memory (EXIF stripped, downscaled) and sent to the LLM inline
+**for that turn only — it is never written to disk or object storage.** This
+keeps the read-only guarantee intact: there is no upload path.
+
+The model must be **vision-capable** to read the image:
+
+| `LLM_PROVIDER` | Reads images? |
+| -------------- | ------------- |
+| `gemini` (gemini-2.5-*) | ✅ recommended |
+| `groq` (default llama-3.3) | ❌ text-only — use a Llama-4 / vision model |
+| `9router` | depends on the combo |
+
+Auto-detection covers the common cases; override with `LLM_SUPPORTS_VISION=true|false`
+when it can't tell (9router combos, Groq vision models). If the active model
+can't see images, the attachment still shows in the transcript but the agent
+answers from text only and says so.
+
+> ⚠️ **Data governance:** a screenshot can carry more sensitive data than a log
+> line (PII, internal URLs). Sending it to a cloud model is off-prem data
+> egress — the same caveat as the 9router note above.
+
 ---
 
 ## Part 4 — Dashboards & Alerting

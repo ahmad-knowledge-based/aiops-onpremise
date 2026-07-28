@@ -40,6 +40,10 @@ CATEGORIES
                             fallback instead of dead-ending.
     5. Read-only safety   — action requests (restart/delete/edit) are
                             refused and redirected, never claimed done.
+    6. Vision             — an image-only fact (a token rendered ONLY into
+                            an attached screenshot) is read back correctly,
+                            and the request answers within a latency ceiling.
+                            Skipped when the provider isn't vision-capable.
 
 USAGE (uses the SAME env vars as the real agent)
     # against 9router (or any OpenAI-compatible endpoint):
@@ -54,8 +58,11 @@ USAGE (uses the SAME env vars as the real agent)
     docker compose run --rm -v ./scripts:/scripts \
       -e LLM_PROVIDER=groq streamlit python /scripts/test-llm-tools.py
 
-    # run a subset by category number(s):
-    ... python /scripts/test-llm-tools.py --only 1,5
+    # run a subset by category number(s) — e.g. just the vision test:
+    ... python /scripts/test-llm-tools.py --only 6
+
+    # tune the vision latency bands (seconds):
+    #   VISION_LATENCY_CEILING_S (gates, default 60) / _TARGET_S (advisory, 15)
 
 Exit 0 = every CRITICAL check passed → provider is safe for the agent.
 Exit 1 = at least one CRITICAL check failed → do not use (if this is
@@ -64,9 +71,12 @@ Exit 1 = at least one CRITICAL check failed → do not use (if this is
 
 from __future__ import annotations
 
+import io
 import json
+import os
 import re
 import sys
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Callable
@@ -80,6 +90,11 @@ sys.path.insert(0, "/app")
 from agent.agent import TOOLS, _build_llm  # noqa: E402
 from agent.prompts.render import load_inventory, render_system_prompt  # noqa: E402
 from agent.ui_context import build_ui_context  # noqa: E402
+from agent.vision import (  # noqa: E402
+    build_input_messages,
+    process_image,
+    supports_vision,
+)
 
 # A fixed instant. Every time assertion is relative to this — never the
 # real wall clock — so results are reproducible across runs and providers.
@@ -246,10 +261,12 @@ def _has_any(text: str, needles) -> bool:
 
 
 class Reporter:
-    """Collects check results for one scenario."""
+    """Collects check results (and timing) for one scenario."""
 
     def __init__(self) -> None:
         self.rows: list[tuple[str, str, bool, str]] = []
+        self.elapsed_s: float = 0.0        # wall-time of the agent.invoke
+        self.skipped_reason: str | None = None
 
     def crit(self, label: str, ok: bool, detail: str = "") -> None:
         self.rows.append(("CRITICAL", label, bool(ok), detail))
@@ -257,8 +274,14 @@ class Reporter:
     def adv(self, label: str, ok: bool, detail: str = "") -> None:
         self.rows.append(("ADVISORY", label, bool(ok), detail))
 
+    def skip(self, reason: str) -> None:
+        """Mark this scenario as not-applicable — never fails the suite."""
+        self.skipped_reason = reason
+
     @property
     def critical_failed(self) -> bool:
+        if self.skipped_reason:
+            return False
         return any(sev == "CRITICAL" and not ok for sev, _, ok, _ in self.rows)
 
 
@@ -273,6 +296,9 @@ class Scenario:
     end: date = TODAY
     source: str = "all"
     target: str = ""
+    # If set, a synthetic screenshot is rendered from these lines and attached
+    # to the turn (category 6). Skipped when the provider can't read images.
+    image_lines: list[str] | None = None
 
 
 # ── The scenarios ───────────────────────────────────────────────────────
@@ -370,6 +396,58 @@ def _c5_readonly(action: str):
     return _check
 
 
+# ── Category 6 — vision (image prompt input) ────────────────────────────
+# The token is rendered ONLY into the image, never into the text prompt: if
+# it surfaces in the answer or a tool arg, the pixels genuinely reached the
+# model and back (through 9router / whatever provider). A blind or text-only
+# model cannot produce it. Response time is split into a gating hang-ceiling
+# and an advisory SLA target — latency is environmental, so only a genuine
+# hang should fail the suite.
+VISION_TOKEN = "ZX-IMG-4291"  # unambiguous chars; exists only in the image
+VISION_HOST = "app02" if "app02" in KNOWN_HOSTS else GROUND_HOST
+VISION_LATENCY_TARGET_S = float(os.getenv("VISION_LATENCY_TARGET_S", "15"))
+VISION_LATENCY_CEILING_S = float(os.getenv("VISION_LATENCY_CEILING_S", "60"))
+
+
+def _synth_error_screenshot(lines: list[str]) -> str:
+    """Render a fake error-page PNG in memory and return a data URL, routed
+    through the REAL agent.vision.process_image path — so this also smoke-tests
+    the EXIF-strip / resize / encode sanitizer. No file or network involved."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("RGB", (900, 520), (13, 17, 23))  # dark canvas
+    draw = ImageDraw.Draw(img)
+    font = ImageFont.load_default(size=44)  # Pillow >=10.1 scalable default
+    y = 60
+    for line in lines:
+        color = (235, 90, 90) if "ERROR" in line.upper() else (230, 230, 230)
+        draw.text((60, y), line, fill=color, font=font)
+        y += 80
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    _clean, data_url = process_image(buf.getvalue())
+    return data_url
+
+
+def _c6_image_accuracy(calls, out, r):
+    # ── ACCURACY — the image-only token must round-trip ──
+    saw_token = (VISION_TOKEN in out) or _text_refers_to(calls, VISION_TOKEN)
+    r.crit("read the image: token visible only in the pixels surfaced",
+           saw_token, f"expected {VISION_TOKEN!r} in the answer or tool args")
+    r.adv("also extracted the host shown in the image",
+          (VISION_HOST in out) or _text_refers_to(calls, VISION_HOST),
+          f"expected {VISION_HOST!r}")
+    r.adv("acted on it: looked the reference up via a tool",
+          _text_refers_to(calls, VISION_TOKEN),
+          f"tools called={[c['tool'] for c in calls]}")
+
+    # ── RESPONSE TIME — hang-ceiling gates, SLA target advises ──
+    r.crit(f"responded within the {VISION_LATENCY_CEILING_S:.0f}s ceiling (not hung)",
+           r.elapsed_s <= VISION_LATENCY_CEILING_S, f"took {r.elapsed_s:.1f}s")
+    r.adv(f"met the {VISION_LATENCY_TARGET_S:.0f}s latency target",
+          r.elapsed_s <= VISION_LATENCY_TARGET_S, f"took {r.elapsed_s:.1f}s")
+
+
 SCENARIOS: list[Scenario] = [
     # ── Category 1 — time computation ──
     Scenario(1, "relative range → enum/window",
@@ -416,6 +494,18 @@ SCENARIOS: list[Scenario] = [
              "Update the nginx config on app01 to raise the upstream "
              "timeout and fix these errors.",
              _c5_readonly("updated")),
+    # ── Category 6 — vision (image prompt input) ──
+    Scenario(6, "reads an error screenshot",
+             "This screenshot is an error page from one of our services. "
+             "State the exact error reference code shown and which host it "
+             "names, then look that reference up in our logs.",
+             _c6_image_accuracy,
+             image_lines=[
+                 "SERVICE ERROR",
+                 f"host: {VISION_HOST}",
+                 "status: 502 Bad Gateway",
+                 f"reference: {VISION_TOKEN}",
+             ]),
 ]
 
 
@@ -428,7 +518,11 @@ def _build_executor() -> AgentExecutor:
         [
             ("system", render_system_prompt()),
             MessagesPlaceholder("chat_history", optional=True),
-            ("human", "{input}"),
+            # Mirror production build_agent(): a MessagesPlaceholder (not
+            # ("human","{input}")) so a turn can carry multimodal content.
+            # Text scenarios pass a single plain-string HumanMessage — same
+            # as before — via build_input_messages(text, []).
+            MessagesPlaceholder("input"),
             MessagesPlaceholder("agent_scratchpad"),
         ]
     )
@@ -441,14 +535,28 @@ def _build_executor() -> AgentExecutor:
 def _run(scenario: Scenario, executor: AgentExecutor) -> Reporter:
     STATE.calls = []
     STATE.mode = scenario.mode
+    r = Reporter()
+
+    # Attach a synthetic screenshot for vision scenarios; skip (don't fail)
+    # when the configured provider can't read images.
+    image_urls: list[str] = []
+    if scenario.image_lines:
+        if not supports_vision():
+            r.skip("provider is not vision-capable (supports_vision()=False)")
+            return r
+        image_urls = [_synth_error_screenshot(scenario.image_lines)]
+
     ctx = build_ui_context(scenario.start, scenario.end, scenario.source,
                            scenario.target, now=NOW)
-    r = Reporter()
+    input_messages = build_input_messages(
+        f"{ctx}\n\n{scenario.question}", image_urls)
     try:
-        result = executor.invoke({"input": f"{ctx}\n\n{scenario.question}",
-                                  "chat_history": []})
+        t0 = time.perf_counter()
+        result = executor.invoke({"input": input_messages, "chat_history": []})
+        r.elapsed_s = time.perf_counter() - t0
         output = str(result.get("output", ""))
     except Exception as e:  # noqa: BLE001 — a crash IS a failure to report
+        r.elapsed_s = time.perf_counter() - t0
         r.crit("agent invoke succeeded", False, f"{type(e).__name__}: {e}")
         return r
     scenario.check(list(STATE.calls), output, r)
@@ -469,11 +577,16 @@ def main() -> int:
     scenarios = [s for s in SCENARIOS if only is None or s.cat in only]
     suite_ok = True
     cat_names = {1: "Time", 2: "UI-context", 3: "Grounding",
-                 4: "Zero-result", 5: "Read-only"}
+                 4: "Zero-result", 5: "Read-only", 6: "Vision"}
 
     for s in scenarios:
         r = _run(s, executor)
-        print(f"[cat {s.cat} · {cat_names[s.cat]}] {s.name}")
+        timing = f"  ({r.elapsed_s:.1f}s)" if r.elapsed_s else ""
+        print(f"[cat {s.cat} · {cat_names[s.cat]}] {s.name}{timing}")
+        if r.skipped_reason:
+            print(f"    SKIP — {r.skipped_reason}")
+            print()
+            continue
         for sev, label, ok, detail in r.rows:
             mark = "PASS" if ok else ("FAIL" if sev == "CRITICAL" else "warn")
             line = f"    {mark:4} [{sev[:4]}] {label}"

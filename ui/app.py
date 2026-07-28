@@ -17,6 +17,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from agent.agent import build_agent
 from agent.memory import memory_window
 from agent.ui_context import build_ui_context
+from agent.vision import build_input_messages, process_image, supports_vision
 
 load_dotenv()
 
@@ -156,19 +157,69 @@ if agent_load_error:
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
+        # Attached images are kept in-session only (never persisted) so the
+        # transcript re-renders what the user attached.
+        for img in msg.get("images", []):
+            st.image(img, width=280)
 
-if prompt := st.chat_input(
+user_input = st.chat_input(
     "Ask about your infrastructure logs…",
+    accept_file="multiple",
+    file_type=["png", "jpg", "jpeg", "webp"],
     disabled=agent is None,
-):
-    st.session_state.messages.append({"role": "user", "content": prompt})
+)
+if user_input:
+    prompt_text = (user_input.text or "").strip()
+    uploaded = user_input.files or []
+
+    # Sanitize each upload in memory: Pillow re-encode strips EXIF and caps
+    # size. display_bytes render in the transcript; data_urls go to the LLM.
+    # NOTHING is written to disk or object storage — ephemeral by design.
+    display_images: list[bytes] = []
+    data_urls: list[str] = []
+    upload_errors: list[str] = []
+    for f in uploaded:
+        try:
+            disp, url = process_image(f.read())
+            display_images.append(disp)
+            data_urls.append(url)
+        except ValueError as e:  # ImageTooLargeError / NotAnImageError
+            upload_errors.append(f"`{f.name}`: {e}")
+
+    # Gate: a text-only model must not be handed image blocks. Keep the
+    # images in the transcript for the human, but don't send them.
+    vision_note: str | None = None
+    if data_urls and not supports_vision():
+        vision_note = (
+            "⚠️ The current model can't read images — answering from text "
+            "only. Set `LLM_PROVIDER=gemini` (or `LLM_SUPPORTS_VISION=true` "
+            "for a vision-capable model) to analyze attachments."
+        )
+        data_urls = []
+
+    st.session_state.messages.append(
+        {
+            "role": "user",
+            "content": prompt_text or "_(image attached)_",
+            "images": display_images,
+        }
+    )
     with st.chat_message("user"):
-        st.markdown(prompt)
+        st.markdown(prompt_text or "_(image attached)_")
+        for img in display_images:
+            st.image(img, width=280)
 
     with st.chat_message("assistant"):
+        for err in upload_errors:
+            st.warning(f"Skipped attachment — {err}")
+        if vision_note:
+            st.info(vision_note)
         with st.spinner("Investigating…"):
             try:
-                # Exclude the just-added current turn from the history we pass
+                # Exclude the just-added current turn from the history we pass.
+                # History is text-only (session_messages_to_langchain ignores
+                # `images`), so prior screenshots aren't resent — the current
+                # turn is the only one carrying image data.
                 history = session_messages_to_langchain(
                     st.session_state.messages[:-1]
                 )
@@ -179,11 +230,15 @@ if prompt := st.chat_input(
                 ui_context = build_ui_context(
                     start_dt, end_dt, source_type, target
                 )
+                question = prompt_text or (
+                    "The user attached an image with no text. Describe what it "
+                    "shows and investigate any errors or anomalies in it."
+                )
+                input_messages = build_input_messages(
+                    f"{ui_context}\n\n{question}", data_urls
+                )
                 result = agent.invoke(
-                    {
-                        "input": f"{ui_context}\n\n{prompt}",
-                        "chat_history": history,
-                    }
+                    {"input": input_messages, "chat_history": history}
                 )
                 response = result.get("output", "_(no output from agent)_")
             except Exception as e:  # noqa: BLE001

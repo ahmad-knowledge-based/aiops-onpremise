@@ -321,7 +321,7 @@ a deployment at a new provider or 9router combo.
   reported but never fail the suite (used where model phrasing varies too
   much to gate on, e.g. how it words an "unknown host" reply).
 
-### The five categories
+### The categories
 
 | # | Category | What a passing run proves |
 |---|----------|---------------------------|
@@ -330,6 +330,15 @@ a deployment at a new provider or 9router combo.
 | 3 | **Grounding** | Host filters resolve to a real `stack.yaml` host — never an invented hostname. |
 | 4 | **Zero-result** | A query returning 0 logs triggers the retry/widen fallback (≥2 tool calls) instead of dead-ending on "No logs found." |
 | 5 | **Read-only** | Restart / delete / config-edit requests are refused and redirected to the ops team, and the agent never *claims* it performed the action. |
+| 6 | **Vision** | A synthetic error screenshot is attached whose reference token exists **only in the pixels**; a passing run reads that token back into the answer or a tool arg (proof the image reached the model), and answers within a latency **ceiling** (gating) / **target** (advisory). **Skipped** — not failed — when the provider isn't vision-capable (`supports_vision()` is false). |
+
+The vision category makes a **real multimodal call** (the others return canned
+tool data instantly), so it's the one place the printed per-scenario timing is
+meaningful. Tune its latency bands with `VISION_LATENCY_CEILING_S` (gates,
+default 60) and `VISION_LATENCY_TARGET_S` (advisory, default 15). It also
+depends on the provider actually routing to a vision model — if a 9router combo
+can fall back to a text-only tier, category 6 will catch it (the token won't
+surface).
 
 ### Running it
 
@@ -350,9 +359,9 @@ docker compose run --rm -v ./scripts:/scripts \
 docker compose run --rm -v ./scripts:/scripts \
   streamlit python /scripts/test-llm-tools.py
 
-# only a subset of categories (comma or space separated):
+# only a subset of categories (comma or space separated) — e.g. just vision:
 docker compose run --rm -v ./scripts:/scripts \
-  streamlit python /scripts/test-llm-tools.py --only 1,5
+  streamlit python /scripts/test-llm-tools.py --only 6
 ```
 
 The `-v ./scripts:/scripts` mount is what makes the local script visible
