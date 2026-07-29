@@ -128,3 +128,6 @@ desktop.ini
 
 ##
 troubleshoot/*
+
+## ignore assets
+assets/

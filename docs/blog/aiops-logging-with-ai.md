@@ -1,4 +1,4 @@
-# Your Servers Are Already Telling You What's Wrong. Nobody's Listening.
+# Your Servers Are Already Telling You What's Wrong. You're hardly listening.
 
 *Draft — blog format. Technical detail deliberately kept out; see the "For the engineers" section at the end.*
 
